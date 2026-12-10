@@ -5,8 +5,8 @@ on:
     inputs:
       version:
         required: true
-        description: 'The version of the alpine'
-        default: '2.11.2'
+        description: 'Caddy version'
+        default: '2.11.9'
 
 permissions:
   contents: write
@@ -19,19 +19,6 @@ jobs:
       version: "${{ github.event.inputs.version }}"
       caddy_version: v${{ github.event.inputs.version }}
       go_build_flags: "-trimpath -ldflags '-w s'"
-      caddy_with: >
-        --with github.com/caddy-dns/cloudflare
-        --with github.com/caddy-dns/vultr
-        --with github.com/gsmlg-dev/route53
-        --with github.com/gsmlg-dev/caddy-admin-ui
-        --with github.com/gsmlg-dev/caddy-handler-plugin
-        --with github.com/gsmlg-dev/caddy-storage-s3
-        --with github.com/caddyserver/cache-handler
-        --with github.com/caddyserver/replace-response
-        --with github.com/caddyserver/forwardproxy
-        --with github.com/mholt/caddy-ratelimit
-        --with github.com/mholt/caddy-webdav
-        --with github.com/mholt/caddy-l4
     steps:
       -
         name: Checkout
@@ -65,25 +52,36 @@ jobs:
       - name: Setup golang
         uses: actions/setup-go@v6
         with:
-          go-version: '1.26.0'
+          go-version: '1.26.x'
       - name: Install xcaddy
-        run: go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
-      - name: Configure git for private modules
-        env:
-          USER: ${{ secrets.GIT_USER_ID }}
-          TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-        run: git config --global url."https://${USER}:${TOKEN}@github.com".insteadOf "https://github.com"
+        run: go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
       - name: Build by xcaddy
         env:
           GOOS: ${{ matrix.platforms.os }}
           GOARCH: ${{ matrix.platforms.arch }}
           CADDY_VERSION: ${{ needs.setup-caddy-version.outputs.caddy_version }}
-          CADDY_WITH: ${{ needs.setup-caddy-version.outputs.caddy_with }}
-          GOPRIVATE: github.com/gsmlg-dev/gsmlg-golang,gsmlg.dev
           CGO_ENABLED: "0"
           XCADDY_DEBUG: "1"
         run: |
-          xcaddy build ${CADDY_VERSION} --output "caddy_${GOOS}_${GOARCH}" $CADDY_WITH
+          xargs xcaddy build "${CADDY_VERSION}" --output "caddy_${GOOS}_${GOARCH}" < xcaddy.args
+      - name: Verify plugin versions and registrations
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        run: |
+          ./caddy_linux_amd64 list-modules --skip-standard --packages --versions > modules.txt
+          while read -r flag spec; do
+            package=${spec%@*}
+            version=${spec##*@}
+            case "$package" in
+              github.com/gsmlg-dev/caddy-plugins/*) package=github.com/gsmlg-dev/caddy-plugins ;;
+            esac
+            awk -v pkg="$package" -v ver="$version" '$2 == ver && $3 == pkg { found = 1 } END { exit !found }' modules.txt ||
+              { echo "Missing registered plugin: $spec" >&2; exit 1; }
+          done < xcaddy.args
+          awk '$3 == "github.com/gsmlg-dev/caddy-plugins" { print $1 }' modules.txt > gsmlg-modules.txt
+          for id in dns.providers.route53 http.handlers.caddy_admin_ui http.handlers.handler_plugin \
+            caddy.storage.s3 ip_location http.handlers.ip_location; do
+            grep -Fx "$id" gsmlg-modules.txt
+          done
       - name: Upload binaries to release
         uses: svenstaro/upload-release-action@v2
         with:
@@ -129,10 +127,6 @@ jobs:
           push: true
           build-args: |
             CADDY_VERSION=${{ needs.setup-caddy-version.outputs.caddy_version }}
-            CADDY_WITH=${{ needs.setup-caddy-version.outputs.caddy_with }}
-            USER=${{ secrets.GIT_USER_ID }}
-            TOKEN=${{ secrets.PERSONAL_ACCESS_TOKEN }}
-            GOPRIVATE=github.com/gsmlg-dev,gsmlg.dev
             CGO_ENABLED=0
           tags: |
             docker.io/gsmlg/caddy:v${{ needs.setup-caddy-version.outputs.version }}
@@ -162,10 +156,11 @@ jobs:
           |--------|-------------|
           | [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) | Cloudflare DNS provider |
           | [caddy-dns/vultr](https://github.com/caddy-dns/vultr) | Vultr DNS provider |
-          | [gsmlg-dev/route53](https://github.com/gsmlg-dev/route53) | AWS Route53 DNS provider |
-          | [gsmlg-dev/caddy-admin-ui](https://github.com/gsmlg-dev/caddy-admin-ui) | Admin UI for Caddy |
-          | [gsmlg-dev/caddy-handler-plugin](https://github.com/gsmlg-dev/caddy-handler-plugin) | Custom handler plugin |
-          | [gsmlg-dev/caddy-storage-s3](https://github.com/gsmlg-dev/caddy-storage-s3) | S3 storage backend |
+          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/main/dns/route53) | AWS Route53 DNS provider |
+          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/main/adminui) | Admin UI for Caddy |
+          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/main/handlerplugin) | Custom handler plugin |
+          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/main/storage/s3) | S3 storage backend |
+          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/main/ip-location) | MMDB client location lookup and matching |
           | [caddyserver/cache-handler](https://github.com/caddyserver/cache-handler) | HTTP cache handler |
           | [caddyserver/replace-response](https://github.com/caddyserver/replace-response) | Response body replacer |
           | [caddyserver/forwardproxy](https://github.com/caddyserver/forwardproxy) | Forward proxy plugin |
