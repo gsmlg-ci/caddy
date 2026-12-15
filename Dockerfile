@@ -29,8 +29,9 @@ VOLUME ["/data", "/config", "/srv"]
 # Package the exact Linux binaries tested and published by the release workflow.
 FROM runtime AS release
 ARG TARGETARCH
-COPY --chmod=755 caddy_linux_${TARGETARCH} /usr/bin/caddy
-RUN setcap cap_net_bind_service=+ep /usr/bin/caddy
+RUN --mount=type=bind,source=.,target=/release \
+    install -m 755 "/release/caddy_linux_${TARGETARCH}" /usr/bin/caddy \
+    && setcap cap_net_bind_service=+ep /usr/bin/caddy
 
 # A regular docker build still compiles from xcaddy.args.
 FROM runtime

@@ -7,6 +7,10 @@ on:
         required: true
         description: 'Caddy version'
         default: '2.11.9'
+      replace_from:
+        description: 'Only for an authorized reissue, enter the existing release tag’s full commit SHA'
+        required: false
+        type: string
 
 concurrency: caddy-stable-release
 
@@ -21,13 +25,24 @@ jobs:
       caddy_version: v${{ github.event.inputs.version }}
     steps:
       - uses: actions/checkout@v6
-      - name: Check stable version and prevent replacing an existing tag
+      - name: Check stable version and release target
         env:
           VERSION: ${{ inputs.version }}
+          REPLACE_FROM: ${{ inputs.replace_from }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
-          test -z "$existing" || { echo "Tag v$VERSION already exists" >&2; exit 1; }
+          if [[ -z "$REPLACE_FROM" ]]; then
+            test -z "$existing" || { echo "Tag v$VERSION already exists" >&2; exit 1; }
+          else
+            [[ "$REPLACE_FROM" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$existing" == "$REPLACE_FROM"$'\t'"refs/tags/v$VERSION" ]]
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.type)" = commit
+            test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$REPLACE_FROM...$GITHUB_SHA" --jq .status)" = ahead
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION")
+            jq -e '(.draft or .prerelease or .immutable) | not' <<< "$release"
+          fi
 
   build-caddy-package:
     runs-on: ubuntu-latest
@@ -101,10 +116,12 @@ jobs:
           awk '$3 == "github.com/gsmlg-dev/caddy-plugins" { print $1 }' modules.txt > gsmlg-modules.txt
           for id in dns.providers.route53 http.handlers.caddy_admin_ui http.handlers.handler_plugin \
             vpn http.handlers.vpn caddy.packetconns.vpn \
-            caddy.storage.s3 ip_location http.handlers.ip_location; do
+            caddy.storage.s3 ip_location http.handlers.ip_location \
+            http.handlers.forward_proxy http.handlers.proxy_client \
+            http.handlers.proxy_server http.handlers.proxy_pac; do
             grep -Fx "$id" gsmlg-modules.txt
           done
-      - name: Exercise VPN shared port and Caddy reload
+      - name: Test proxy handlers, VPN port sharing and Caddy reload
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         env:
           GODEBUG: http2xconnect=1
@@ -113,9 +130,13 @@ jobs:
           export VPN_CADDY_BINARY="$PWD/caddy_linux_amd64"
           plugin=$(awk '$1 == "vpn" { print $3 "@" $2 }' modules.txt)
           source_dir=$(go mod download -json "$plugin" | jq -er .Dir)
+          go test -C "$source_dir" -mod=readonly -count=1 ./forwardproxy/... ./proxy-server/...
           go test -C "$source_dir" -mod=readonly -count=1 -v ./vpn/integration \
             -run '^TestCaddyBinarySharedPortAndReload$' | tee vpn-test.log
           grep -q '^--- PASS: TestCaddyBinarySharedPortAndReload ' vpn-test.log
+      - name: Validate configuration examples
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        run: ./scripts/check-configs.sh ./caddy_linux_amd64
       - name: Store verified binary
         uses: actions/upload-artifact@v7
         with:
@@ -164,6 +185,9 @@ jobs:
           push: true
           build-args: |
             CADDY_VERSION=${{ needs.setup-caddy-version.outputs.caddy_version }}
+          labels: |
+            org.opencontainers.image.version=v${{ needs.setup-caddy-version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
           tags: |
             docker.io/gsmlg/caddy:v${{ needs.setup-caddy-version.outputs.version }}
             docker.io/gsmlg/caddy:latest
@@ -186,11 +210,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.setup-caddy-version.outputs.version }}
+          REPLACE_FROM: ${{ inputs.replace_from }}
         run: |
           binaries=(caddy_linux_{amd64,arm64} caddy_darwin_{amd64,arm64} caddy_freebsd_amd64 caddy_android_arm64)
-          sha256sum "${binaries[@]}" > SHA256SUMS
+          git archive --format=tar.gz --output=caddy-config.tar.gz HEAD examples
+          sha256sum "${binaries[@]}" caddy-config.tar.gz > SHA256SUMS
           cat << EOF > release-notes.md
           ## Caddy v${VERSION}
+
+          > [!WARNING]
+          > **Breaking change for \`forward_proxy\` users. Migrate your Caddyfile before upgrading.**
+          > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/forwardproxy).
+          > The same directive now requires a TLS hostname and at least one \`basic_auth\` account.
+          > Connections go directly to allowed public destinations. Legacy \`upstream\`, \`acl\`, \`hide_ip\` and \`hide_via\` options are rejected.
+          > Review your access policy before switching. If you already downloaded this version, fetch it again and verify the new checksums or pull the image again.
+
+          **[中文配置指南](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/README.md) · [Download Caddyfiles and client JSON](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy-config.tar.gz)**
+
+          The standalone handler defaults to HTTP/3 and HTTP/2, with destination ports 80 and 443.
+          Upgrade the [local relay](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/proxy-server) first.
+          Ordinary HTTP over H2 or H3 requires \`Proxy-Target-Scheme: http\`. Standard HTTPS CONNECT is unchanged.
+
+          Build [\`${GITHUB_SHA:0:12}\`](https://github.com/gsmlg-ci/caddy/commit/${GITHUB_SHA}) includes the GSMLG forward proxy, remote proxy server, local relay and PAC handlers.
 
           This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn).
           A dedicated hostname can share port 443 with existing sites over native QUIC, HTTP/3 and HTTP/2.
@@ -208,15 +249,16 @@ jobs:
           |--------|-------------|
           | [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) | Cloudflare DNS provider |
           | [caddy-dns/vultr](https://github.com/caddy-dns/vultr) | Vultr DNS provider |
-          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/main/dns/route53) | AWS Route53 DNS provider |
-          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/main/adminui) | Admin UI for Caddy |
-          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/main/handlerplugin) | Custom handler plugin |
-          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/main/storage/s3) | S3 storage backend |
-          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/main/ip-location) | MMDB client location lookup and matching |
+          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/dns/route53) | AWS Route53 DNS provider |
+          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/adminui) | Admin UI for Caddy |
+          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/handlerplugin) | Custom handler plugin |
+          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/storage/s3) | S3 storage backend |
+          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/ip-location) | MMDB client location lookup and matching |
+          | [caddy-plugins/forwardproxy](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/forwardproxy) | Authenticated forward proxy for HTTP/3 and HTTP/2 |
+          | [caddy-plugins/proxy-server](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/proxy-server) | Local proxy client, PAC routing and remote proxy server |
           | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn) | VPN app, HTTP handler and shared QUIC listener |
           | [caddyserver/cache-handler](https://github.com/caddyserver/cache-handler) | HTTP cache handler |
           | [caddyserver/replace-response](https://github.com/caddyserver/replace-response) | Response body replacer |
-          | [caddyserver/forwardproxy](https://github.com/caddyserver/forwardproxy) | Forward proxy plugin |
           | [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) | Rate limiting |
           | [mholt/caddy-webdav](https://github.com/mholt/caddy-webdav) | WebDAV support |
           | [mholt/caddy-l4](https://github.com/mholt/caddy-l4) | Layer 4 proxy |
@@ -248,7 +290,19 @@ jobs:
           | Android | arm64 | [caddy_android_arm64](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy_android_arm64) |
           EOF
 
-          gh release create "v${VERSION}" "${binaries[@]}" SHA256SUMS \
-            --target "$GITHUB_SHA" --latest \
-            --title "Caddy v${VERSION}" \
-            --notes-file release-notes.md
+          tag="v$VERSION"
+          assets=("${binaries[@]}" caddy-config.tar.gz SHA256SUMS)
+          if [[ -n "$REPLACE_FROM" ]]; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+            if [[ "$current" == "$REPLACE_FROM" ]]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
+                -f sha="$GITHUB_SHA" -F force=false --silent
+            fi
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --target "$GITHUB_SHA" --latest \
+              --title "Caddy $tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --latest \
+              --title "Caddy $tag" --notes-file release-notes.md
+          fi
