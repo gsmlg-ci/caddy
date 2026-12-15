@@ -5,10 +5,11 @@
 --with github.com/gsmlg-dev/caddy-plugins/handlerplugin@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
 --with github.com/gsmlg-dev/caddy-plugins/storage/s3@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
 --with github.com/gsmlg-dev/caddy-plugins/ip-location@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
+--with github.com/gsmlg-dev/caddy-plugins/forwardproxy@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
+--with github.com/gsmlg-dev/caddy-plugins/proxy-server@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
 --with github.com/gsmlg-dev/caddy-plugins/vpn@v0.1.0-rc.1.0.20261215083744-63e30bd5074e
 --with github.com/caddyserver/cache-handler@v0.17.0
 --with github.com/caddyserver/replace-response@v0.0.0-20250618171559-80962887e4c6
---with github.com/caddyserver/forwardproxy@v0.0.0-20260321230143-0aab84dad4fc
 --with github.com/mholt/caddy-ratelimit@v0.1.0
 --with github.com/mholt/caddy-webdav@v0.0.0-20260127042217-fa2f366b0d75
 --with github.com/mholt/caddy-l4@v0.1.3
