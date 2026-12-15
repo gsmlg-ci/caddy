@@ -8,9 +8,10 @@ on:
         description: 'Caddy version'
         default: '2.11.9'
 
+concurrency: caddy-stable-release
+
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   setup-caddy-version:
@@ -18,13 +19,19 @@ jobs:
     outputs:
       version: "${{ github.event.inputs.version }}"
       caddy_version: v${{ github.event.inputs.version }}
-      go_build_flags: "-trimpath -ldflags '-w s'"
     steps:
-      -
-        name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - name: Check stable version and prevent replacing an existing tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          test -z "$existing" || { echo "Tag v$VERSION already exists" >&2; exit 1; }
+
   build-caddy-package:
     runs-on: ubuntu-latest
+    name: Build ${{ matrix.platforms.os }}/${{ matrix.platforms.arch }}
     needs: setup-caddy-version
     strategy:
       matrix:
@@ -61,14 +68,28 @@ jobs:
           GOARCH: ${{ matrix.platforms.arch }}
           CADDY_VERSION: ${{ needs.setup-caddy-version.outputs.caddy_version }}
           CGO_ENABLED: "0"
-          XCADDY_DEBUG: "1"
+          XCADDY_GO_BUILD_FLAGS: "-trimpath -ldflags '-w -s'"
         run: |
-          xargs xcaddy build "${CADDY_VERSION}" --output "caddy_${GOOS}_${GOARCH}" < xcaddy.args
+          binary="caddy_${GOOS}_${GOARCH}"
+          xargs xcaddy build "$CADDY_VERSION" --output "$binary" < xcaddy.args
+          go version -m "$binary" > build-info.txt
+          grep -Fq "GOOS=$GOOS" build-info.txt
+          grep -Fq "GOARCH=$GOARCH" build-info.txt
+          awk -v ver="$CADDY_VERSION" '$2 == "github.com/caddyserver/caddy/v2" && $3 == ver { found = 1 } END { exit !found }' build-info.txt
       - name: Verify plugin versions and registrations
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         run: |
           ./caddy_linux_amd64 list-modules --skip-standard --packages --versions > modules.txt
           while read -r flag spec; do
+            if [[ "$flag" == --replace ]]; then
+              awk -v pair="$spec" '
+                $1 == "dep" { orig = $2 "@" $3 }
+                $1 == "=>" && orig "=" $2 "@" $3 == pair { found = 1 }
+                END { exit !found }
+              ' build-info.txt || { echo "Missing replacement: $spec" >&2; exit 1; }
+              continue
+            fi
+            test "$flag" = --with
             package=${spec%@*}
             version=${spec##*@}
             case "$package" in
@@ -79,24 +100,39 @@ jobs:
           done < xcaddy.args
           awk '$3 == "github.com/gsmlg-dev/caddy-plugins" { print $1 }' modules.txt > gsmlg-modules.txt
           for id in dns.providers.route53 http.handlers.caddy_admin_ui http.handlers.handler_plugin \
+            vpn http.handlers.vpn caddy.packetconns.vpn \
             caddy.storage.s3 ip_location http.handlers.ip_location; do
             grep -Fx "$id" gsmlg-modules.txt
           done
-      - name: Upload binaries to release
-        uses: svenstaro/upload-release-action@v2
+      - name: Exercise VPN shared port and Caddy reload
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        env:
+          GODEBUG: http2xconnect=1
+        run: |
+          set -o pipefail
+          export VPN_CADDY_BINARY="$PWD/caddy_linux_amd64"
+          plugin=$(awk '$1 == "vpn" { print $3 "@" $2 }' modules.txt)
+          source_dir=$(go mod download -json "$plugin" | jq -er .Dir)
+          go test -C "$source_dir" -mod=readonly -count=1 -v ./vpn/integration \
+            -run '^TestCaddyBinarySharedPortAndReload$' | tee vpn-test.log
+          grep -q '^--- PASS: TestCaddyBinarySharedPortAndReload ' vpn-test.log
+      - name: Store verified binary
+        uses: actions/upload-artifact@v7
         with:
-          overwrite: true
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: caddy_${{ matrix.platforms.os }}_${{ matrix.platforms.arch }}
-          asset_name: caddy_${{ matrix.platforms.os }}_${{ matrix.platforms.arch }}
-          tag: v${{ needs.setup-caddy-version.outputs.version }}
+          name: caddy_${{ matrix.platforms.os }}_${{ matrix.platforms.arch }}
+          path: caddy_${{ matrix.platforms.os }}_${{ matrix.platforms.arch }}
+          if-no-files-found: error
+          retention-days: 3
+
   build-caddy-image:
     runs-on: ubuntu-latest
-    needs: setup-caddy-version
+    needs: [setup-caddy-version, build-caddy-package]
     steps:
-      -
-        name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: caddy_linux_*
+          merge-multiple: true
       -
         name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -123,32 +159,48 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          target: release
           platforms: linux/amd64,linux/arm64/v8
           push: true
           build-args: |
             CADDY_VERSION=${{ needs.setup-caddy-version.outputs.caddy_version }}
-            CGO_ENABLED=0
           tags: |
             docker.io/gsmlg/caddy:v${{ needs.setup-caddy-version.outputs.version }}
             docker.io/gsmlg/caddy:latest
             ghcr.io/gsmlg-dev/caddy:v${{ needs.setup-caddy-version.outputs.version }}
             ghcr.io/gsmlg-dev/caddy:latest
 
-  update-release:
+  publish-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [setup-caddy-version, build-caddy-package, build-caddy-image]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-      - name: Update release notes
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: caddy_*
+          merge-multiple: true
+      - name: Publish binaries, checksums and release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.setup-caddy-version.outputs.version }}
         run: |
+          binaries=(caddy_linux_{amd64,arm64} caddy_darwin_{amd64,arm64} caddy_freebsd_amd64 caddy_android_arm64)
+          sha256sum "${binaries[@]}" > SHA256SUMS
           cat << EOF > release-notes.md
           ## Caddy v${VERSION}
 
-          Custom build of [Caddy](https://caddyserver.com/) with additional plugins.
+          This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn).
+          A dedicated hostname can share port 443 with existing sites over native QUIC, HTTP/3 and HTTP/2.
+          VPN stays inactive until configured.
+
+          For HTTP/2 IP and UDP tunnels, set \`GODEBUG=http2xconnect=1\` before starting Caddy.
+          The images set it by default and include iproute2. Linux TUN also needs access to \`/dev/net/tun\` and \`CAP_NET_ADMIN\`.
+          Configure interface DNS externally on Alpine.
+
+          The [plugin manifest](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/xcaddy.args) pins the GSMLG module and replaces [retracted lz4 v4.1.29](https://github.com/pierrec/lz4/pull/251) with v4.1.35.
 
           ### Included Plugins
 
@@ -161,6 +213,7 @@ jobs:
           | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/main/handlerplugin) | Custom handler plugin |
           | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/main/storage/s3) | S3 storage backend |
           | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/main/ip-location) | MMDB client location lookup and matching |
+          | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn) | VPN app, HTTP handler and shared QUIC listener |
           | [caddyserver/cache-handler](https://github.com/caddyserver/cache-handler) | HTTP cache handler |
           | [caddyserver/replace-response](https://github.com/caddyserver/replace-response) | Response body replacer |
           | [caddyserver/forwardproxy](https://github.com/caddyserver/forwardproxy) | Forward proxy plugin |
@@ -182,6 +235,9 @@ jobs:
 
           ### Binary Downloads
 
+          Download [SHA256SUMS](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/SHA256SUMS) alongside your binary.
+          On Linux, run \`sha256sum --ignore-missing -c SHA256SUMS\` before making the file executable.
+
           | OS | Arch | Download |
           |----|------|----------|
           | Linux | amd64 | [caddy_linux_amd64](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy_linux_amd64) |
@@ -192,6 +248,7 @@ jobs:
           | Android | arm64 | [caddy_android_arm64](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy_android_arm64) |
           EOF
 
-          gh release edit "v${VERSION}" \
+          gh release create "v${VERSION}" "${binaries[@]}" SHA256SUMS \
+            --target "$GITHUB_SHA" --latest \
             --title "Caddy v${VERSION}" \
             --notes-file release-notes.md
