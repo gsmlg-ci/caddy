@@ -1,0 +1,30 @@
+{
+	vpn {
+		server office {
+			server_names vpn.example.com
+			mtu 1280
+			identity laptop {
+				token {env.VPN_TOKEN}
+				modes ip
+				allowed_cidrs 10.77.0.1/32 10.20.0.0/16
+				addresses 10.77.0.2/32
+				routes 10.20.0.0/16
+				device {
+					name vpn-laptop
+					addresses 10.77.0.1/30
+					configure
+				}
+			}
+		}
+	}
+	servers {
+		packet_conn_wrappers {
+			vpn office
+		}
+	}
+}
+
+vpn.example.com {
+	vpn office
+	respond "VPN gateway"
+}

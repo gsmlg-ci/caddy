@@ -1,0 +1,17 @@
+{
+  "outbounds": {
+    "office": {
+      "address": "vpn.example.com:443",
+      "server_name": "vpn.example.com",
+      "token_env": "VPN_TOKEN",
+      "protocols": ["quic", "h3", "h2"]
+    }
+  },
+  "default_outbound": "office",
+  "tun": {
+    "name": "vpn0",
+    "addresses": ["10.77.0.2/30"],
+    "mtu": 1280,
+    "configure": true
+  }
+}

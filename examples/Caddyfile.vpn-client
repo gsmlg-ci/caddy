@@ -1,0 +1,7 @@
+{
+	vpn {
+		client workstation {
+			config {$VPN_CLIENT_CONFIG:./vpn-client.json}
+		}
+	}
+}

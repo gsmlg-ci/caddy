@@ -1,0 +1,39 @@
+{
+  "outbounds": {
+    "office": {
+      "address": "vpn.example.com:443",
+      "server_name": "vpn.example.com",
+      "token_env": "VPN_TOKEN"
+    },
+    "backup": {
+      "address": "vpn-backup.example.com:443",
+      "server_name": "vpn-backup.example.com",
+      "token_env": "VPN_BACKUP_TOKEN"
+    }
+  },
+  "groups": {
+    "available": {"type": "fallback", "members": ["office", "backup"]},
+    "fast": {
+      "type": "url-test",
+      "members": ["office", "backup"],
+      "url": "http://10.20.0.10/health",
+      "interval_seconds": 60
+    }
+  },
+  "rule_sets": {
+    "internal": [
+      {"type": "DOMAIN-SUFFIX", "value": "office.example.com"},
+      {"type": "IP-CIDR", "value": "10.20.0.0/16"}
+    ]
+  },
+  "rules": [
+    {"type": "SRC-IP-CIDR", "value": "127.0.0.2/32", "outbound": "REJECT"},
+    {"type": "INBOUND", "value": "dns", "outbound": "available"},
+    {"type": "RULE-SET", "value": "internal", "outbound": "fast"}
+  ],
+  "default_outbound": "REJECT",
+  "socks_listen": "127.0.0.1:1080",
+  "http_listen": "127.0.0.1:8080",
+  "dns_listen": "127.0.0.1:1053",
+  "dns_upstream": "10.20.0.53:53"
+}

@@ -2,11 +2,19 @@
 
 [![Build](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml/badge.svg)](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml)
 
+**[中文配置指南与示例](examples/README.md)** · [Download all example configurations](https://github.com/gsmlg-ci/caddy/releases/latest/download/caddy-config.tar.gz)
+
 Docker image published to:
 - `docker.io/gsmlg/caddy`
 - `ghcr.io/gsmlg-dev/caddy`
 
 ## Usage
+
+> [!WARNING]
+> **Breaking change in v2.11.9** — this build replaces `caddyserver/forwardproxy`
+> with the GSMLG handler. [Migrate your proxy configuration](#forward-proxy)
+> before upgrading. If you downloaded an earlier build with the same tag,
+> pull the image again or download the binaries and verify the new checksums.
 
 ```bash
 # From Docker Hub
@@ -15,6 +23,22 @@ docker pull gsmlg/caddy:latest
 # From GitHub Container Registry
 docker pull ghcr.io/gsmlg-dev/caddy:latest
 ```
+
+## Forward proxy
+
+The binary and image include GSMLG's `forward_proxy`, `proxy_server`,
+`proxy_client` and `proxy_pac` handlers. The standalone `forward_proxy`
+requires a TLS domain and at least one `basic_auth` account. It accepts
+HTTP/3 and HTTP/2 by default.
+
+When upgrading from `caddyserver/forwardproxy`, migrate the Caddyfile before
+switching binaries. The GSMLG handler dials destinations directly and
+rejects legacy options such as `upstream`, `acl`, `hide_ip` and `hide_via`.
+Review access controls before switching. Upgrade the local relay first so it
+supplies `Proxy-Target-Scheme: http` for ordinary HTTP over H2 and H3.
+Standard HTTPS CONNECT is unchanged.
+See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](examples/Caddyfile.proxy-server),
+[local relay and PAC](examples/Caddyfile.proxy-client) and [combined VPN gateway](examples/Caddyfile.gateway).
 
 ## VPN
 
@@ -40,9 +64,12 @@ The manifest replaces the [retracted lz4 v4.1.29](https://github.com/pierrec/lz4
 pulled in by the cache handler with v4.1.35.
 
 The manual release workflow takes a stable version without the `v` prefix.
-It verifies the registered modules and exercises VPN port sharing and reload
-before packaging the Linux binaries in the images. GitHub releases include
-`SHA256SUMS` for all six binaries.
+Leave `replace_from` empty for new releases. An explicitly authorized reissue
+requires the current lightweight tag's full SHA and a descendant commit.
+The workflow checks modules, proxy behavior, VPN port sharing, reload and
+[configuration examples](examples/) before packaging the Linux binaries in
+the images. GitHub releases include `SHA256SUMS` for all six binaries and
+`caddy-config.tar.gz`.
 
 ```bash
 docker build -t gsmlg/caddy .
@@ -58,4 +85,5 @@ go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
 xargs xcaddy build v2.11.9 --output ./caddy \
   --replace "github.com/gsmlg-dev/caddy-plugins=${CADDY_PLUGINS_DIR:?set the plugin checkout path}" < xcaddy.args
 ./caddy list-modules --packages
+./scripts/check-configs.sh ./caddy
 ```

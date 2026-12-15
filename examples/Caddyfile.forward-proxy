@@ -1,0 +1,10 @@
+https://, proxy.example.com {
+	route {
+		forward_proxy proxy.example.com {
+			basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}
+			protocols h3 h2
+			ports 80 443
+		}
+		respond 404
+	}
+}

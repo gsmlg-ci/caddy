@@ -1,0 +1,23 @@
+{
+	vpn {
+		server office {
+			server_names vpn.example.com
+			identity laptop {
+				token {env.VPN_TOKEN}
+				modes tcp udp
+				allowed_cidrs 10.20.0.0/16
+				allowed_ports 22 53 80 443
+			}
+		}
+	}
+	servers {
+		packet_conn_wrappers {
+			vpn office
+		}
+	}
+}
+
+vpn.example.com {
+	vpn office
+	respond "VPN gateway"
+}

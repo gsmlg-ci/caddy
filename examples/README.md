@@ -1,0 +1,390 @@
+# Caddy v2.11.9 配置指南
+
+这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
+
+> [!WARNING]
+> **本次在同一个 `v2.11.9` 标签下重新发布。** 已下载过的用户请重新下载并校验，或重新拉取镜像并重建容器。仅看 `caddy version` 无法区分两次构建。
+> `forward_proxy` 已改用 GSMLG 实现，需要 TLS 域名和 Basic 账号。旧的 `upstream`、`acl`、`hide_ip`、`hide_via` 会使配置校验失败。请先阅读[正向代理配置](#forward-proxy)，核对新策略再上线。
+
+[下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
+
+## 选一组配置
+
+| 需求 | 服务端 | 客户端 |
+| --- | --- | --- |
+| 网站、正向代理、VPN 共用 443 | [Caddyfile.gateway](Caddyfile.gateway) | 按需使用下方两种本地代理 |
+| 公网 HTTP 和 HTTPS CONNECT 代理 | [Caddyfile.forward-proxy](Caddyfile.forward-proxy) 或 [Caddyfile.proxy-server](Caddyfile.proxy-server) | [Caddyfile.proxy-client](Caddyfile.proxy-client) 提供本地中继和 PAC，也可直接用支持 HTTPS 代理的客户端 |
+| 通过 SOCKS5、HTTP、DNS 访问内网 | [Caddyfile.vpn-server](Caddyfile.vpn-server) | [Caddyfile.vpn-client](Caddyfile.vpn-client) 加 [vpn-client.json](vpn-client.json) |
+| 两个 VPN 出口、故障切换和按来源分流 | 两个独立的 [VPN 服务端](Caddyfile.vpn-server) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-rules.json](vpn-client-rules.json) |
+| Linux 整机按路由访问内网 | [Caddyfile.vpn-tun](Caddyfile.vpn-tun) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-tun.json](vpn-client-tun.json) |
+| 已有 DHCPv4 服务、跨网段发现和会话通知 | [Caddyfile.vpn-dhcp](Caddyfile.vpn-dhcp) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-dhcp.json](vpn-client-dhcp.json) |
+
+每份 Caddyfile 都是独立入口。在网关和工作站分别运行选中的文件。不要在同一台机器同时启动多个占用 443 的模板。多个进程默认还会争用管理端口 `localhost:2019`。需要共存时，在第二个进程的全局选项块内加 `admin 127.0.0.1:2020`，之后给它的 `reload` 和 `stop` 命令加 `--address 127.0.0.1:2020`。管理端口只留在本机。
+
+<a id="prepare"></a>
+## 下载与准备
+
+在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[正式版下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9)。
+
+```bash
+(
+  set -e
+  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9
+  binary=caddy_linux_amd64
+  for name in "$binary" caddy-config.tar.gz SHA256SUMS; do
+    curl -fL --retry 3 "$base/$name" -o "$name"
+  done
+  grep -E "  ($binary|caddy-config[.]tar[.]gz)$" SHA256SUMS > selected.sha256
+  test "$(wc -l < selected.sha256)" -eq 2
+  sha256sum --check selected.sha256
+  install -m 0755 "$binary" ./caddy
+  tar -xzf caddy-config.tar.gz
+)
+./caddy list-modules --skip-standard --packages | grep 'github.com/gsmlg-dev/caddy-plugins'
+cd examples
+export GODEBUG=http2xconnect=1
+```
+
+确认二进制和配置包各有一行 `OK`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+
+### 准备域名、端口和内网地址
+
+- 把选中模板中的 `vpn.example.com`、`proxy.example.com`、`www.example.com` 分别替换为自己的域名，包括匹配表达式、客户端 JSON 和上游 URL。将所用域名的 A / AAAA 记录指向可达的网关。没有 IPv6 连通性时不要发布错误的 AAAA 记录。
+- 默认由 Caddy 自动管理 HTTPS 证书。允许公网访问 TCP 80、TCP 443 和 UDP 443，分别用于 HTTP 跳转及证书验证、HTTPS/H2、H3/原生 QUIC。上层负载均衡也要转发 UDP 并保留对应的 TLS 握手。不要让另一个进程抢占这些端口。
+- 示例内网是 `10.20.0.0/16`，DNS 是 `10.20.0.53:53`，HTTP 测试站是 `10.20.0.10:80`。按实际网络同时改服务端访问授权、客户端路由、探测 URL 和测试命令。网关本身要能访问这些服务。
+- 纯代理无需 TUN 或修改系统路由。Linux 绑定低端口可能需要 `CAP_NET_BIND_SERVICE`，可用下方 systemd 示例授予。H2 的 VPN IP/UDP 需要在 **启动 Caddy 进程之前** 设置 `GODEBUG=http2xconnect=1`。放进 Caddyfile、运行后加载的环境文件或只执行 reload 都不能启用该开关。
+
+### 准备凭据
+
+| 环境变量 | 哪些进程需要 | 填写方式 |
+| --- | --- | --- |
+| `PROXY_USER`、`PROXY_PASSWORD` | 正向代理服务端和对应中继 | 两端填相同的账号与密码。这里使用 Basic 代理认证，填实际密码，传输启用 TLS |
+| `VPN_TOKEN` | VPN 服务端和对应客户端 | 每台设备单独生成，服务端 `identity` 和客户端出口使用同一份，长度 16–8192 字节 |
+| `VPN_BACKUP_TOKEN` | 多出口示例的客户端 | 填备用网关为该设备分配的令牌，备用服务端仍可用自己的 `VPN_TOKEN` |
+| `VPN_CLIENT_CONFIG` | Caddy 内嵌 VPN 客户端 | 指向一个客户端 JSON，默认 `./vpn-client.json`。相对路径从执行命令的工作目录解析，服务部署建议用绝对路径 |
+
+在网关首次部署时，按需生成两个独立文件。下例不会把密码打印到终端，已有凭据请直接复用。通过受保护的渠道将对应文件交给工作站，只分发该设备需要的凭据。不要将文件提交到仓库、写进镜像或启用 `caddy run --environ`。
+
+```bash
+(
+  set -eC
+  umask 077
+  mkdir -p ../secrets
+  printf 'VPN_TOKEN=%s\n' "$(openssl rand -hex 32)" > ../secrets/vpn.env
+  printf 'PROXY_USER=alice\nPROXY_PASSWORD=%s\n' "$(openssl rand -hex 32)" > ../secrets/proxy.env
+)
+```
+
+服务端的 `{env.VPN_TOKEN}` 和 `{env.PROXY_PASSWORD}` 在模块加载时读取。客户端 JSON 的 `token_env` 填变量名，避免把令牌写入 JSON。`{$VPN_CLIENT_CONFIG:./vpn-client.json}` 在 Caddyfile 转换时展开，所以校验、启动、重新加载都要用相同的路径。凭据变更后重启使用它的进程。
+
+<a id="vpn-proxy"></a>
+## 用 VPN 本地代理访问内网
+
+**网关**使用 [Caddyfile.vpn-server](Caddyfile.vpn-server)。示例允许设备 `laptop` 通过 TCP 和 UDP 访问 `10.20.0.0/16` 内的 22、53、80、443 端口。服务端负责解析目的域名并检查解析后的地址。需要其他目标时修改该身份的授权。
+
+```bash
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-server --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-server --envfile ../secrets/vpn.env
+```
+
+**工作站**修改 [vpn-client.json](vpn-client.json) 的 `outbounds.office.address`、`server_name` 和 `dns_upstream`，再启动 [Caddyfile.vpn-client](Caddyfile.vpn-client)。`validate` 会加载 JSON 和检查参数，实际连接要用下方请求验证。
+
+```bash
+export VPN_CLIENT_CONFIG="$PWD/vpn-client.json"
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+```
+
+在工作站另开终端检查三个入口。把测试地址和查询名改为内网中确实存在的服务。前两项应返回站点内容，后两项应分别通过 UDP 和 TCP 得到 DNS 应答。
+
+```bash
+curl --noproxy '' --proxy socks5h://127.0.0.1:1080 http://10.20.0.10/
+curl --noproxy '' --proxy http://127.0.0.1:8080 http://10.20.0.10/
+dig @127.0.0.1 -p 1053 app.office.example.com A
+dig @127.0.0.1 -p 1053 +tcp app.office.example.com A
+```
+
+`socks5h` 将域名交给代理处理。SOCKS5 还支持 UDP ASSOCIATE，HTTP 入口支持普通 HTTP 和 HTTPS CONNECT。三个地址都只接受数字形式的回环监听地址。删除不需要的 `*_listen` 字段即可关掉对应入口。DNS 监听不会自动修改系统解析器，应用要显式使用该端口。
+
+<a id="forward-proxy"></a>
+## 正向代理与 PAC
+
+### 远端配置
+
+[Caddyfile.forward-proxy](Caddyfile.forward-proxy) 适用于访问公网 HTTP 和 HTTPS 站点。[Caddyfile.proxy-server](Caddyfile.proxy-server) 使用同一转发实现，两个模板选一个即可。下面以独立正向代理为例。
+
+```bash
+../caddy validate --adapter caddyfile --config Caddyfile.forward-proxy --envfile ../secrets/proxy.env
+../caddy run --adapter caddyfile --config Caddyfile.forward-proxy --envfile ../secrets/proxy.env
+```
+
+| 配置 | 含义 |
+| --- | --- |
+| `forward_proxy proxy.example.com` 或 `proxy_server proxy.example.com` | 参数是入站 TLS SNI 域名。保留站点地址里的 `https://,` 和显式的 `route` 顺序，HTTP Host 或 CONNECT authority 表示代理目标 |
+| `basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}` | 至少配置一个账号。可重复此行添加用户名各异的账号。无效凭据返回 407 |
+| `protocols h3 h2` | 服务端允许的协议集合，可列 `h1`、`h2`、`h3`。省略时 `forward_proxy` 默认 H3/H2，`proxy_server` 也接受 H1。两个示例都显式限制为 H3/H2 |
+| `ports 80 443` | 目的 TCP 端口白名单，默认为 80 和 443。要增加 8443 写 `ports 80 443 8443`，列表会整体替换 |
+
+**迁移时重新核对访问范围。** 新服务端直接拨号到通过检查的公网 IP，拒绝私网、回环、链路本地等地址，也不读取环境代理。旧插件的上游转发和 `acl` 规则不会迁移。若要求更细的出口限制，先配置相应网络策略。访问私有网段请使用带 `allowed_cidrs` 的 [VPN 方案](#vpn-proxy)。
+
+### 工作站中继
+
+将 [Caddyfile.proxy-client](Caddyfile.proxy-client) 的 `upstream` 改成远端代理地址。使用远端同一份账号密码。程序只在回环地址上接受应用的 HTTP/1.1 代理请求。这里的 `upstream` 属于 **`proxy_client`**，不能写在 `forward_proxy` 中。
+
+```bash
+../caddy validate --adapter caddyfile --config Caddyfile.proxy-client --envfile ../secrets/proxy.env
+../caddy run --adapter caddyfile --config Caddyfile.proxy-client --envfile ../secrets/proxy.env
+```
+
+另开终端验证。前两项分别走普通 HTTP 和 HTTPS CONNECT，第三项检查 PAC 脚本。
+
+```bash
+curl --noproxy '' --proxy http://127.0.0.1:3128 http://example.org/
+curl --noproxy '' --proxy http://127.0.0.1:3128 https://example.org/
+curl -fsS http://127.0.0.1:1081/ | grep FindProxyForURL
+```
+
+- `upstream https://proxy.example.com:443` 搭配 **单数** `protocol h3 h2`，中继先等最多 2 秒建立 H3 并接收设置，失败后尝试 H2，30 秒后新请求可再试 H3。可用 `h3://` 或 `h2://` 固定协议并去掉混合顺序。固定 H3 且上游只收 CONNECT 时，可加 `tunnel_http`。证书校验失败要修复信任链和域名。
+- 普通 HTTP 在 H2/H3 上需要一个 `Proxy-Target-Scheme: http` 头，中继自动添加。升级时先更新中继。访问 HTTPS 使用 CONNECT，目标证书由应用校验。已经提交且结果不确定的请求不会自动重发。
+- 支持 `--proxy-http2` 的 curl 可直接测试远端 HTTPS CONNECT，命令会提示输入密码。将 `alice` 和代理域名替换为实际值。
+
+```bash
+curl --noproxy '' --proxy-http2 --proxy https://proxy.example.com:443 --proxy-user alice https://example.org/
+```
+
+### 浏览器自动代理
+
+将浏览器的自动代理配置 URL 设置为 `http://127.0.0.1:1081/`。PAC 对匹配的站点返回 `PROXY 127.0.0.1:3128`，其余站点可能直连。需要全部请求走代理时，直接在应用中指定 `127.0.0.1:3128`，并保持中继的 `pac_routing` 关闭。
+
+规则优先级依次为 `noproxy` 直连、`domains` 代理、`gfwlist` 代理、默认直连。默认文件为工作目录下的 `noproxy.txt`、`domains.txt`、`gfwlist.txt`。前两个可选，每行可填域名后缀、顶级域、IP 或 CIDR。缺少默认 gfwlist 时使用内置列表。文件修改后会在使用时重新读取，浏览器可能另有 PAC 缓存。
+
+例如在 `domains.txt` 中写 `example.org`，在 `noproxy.txt` 中写 `intranet.example.org`。如需中继也执行分流，在 `proxy_client` 内加 `pac_routing`，并在 `proxy_client` 和 `proxy_pac` 中指定相同的 `domains /绝对路径/domains.txt`、`noproxy /绝对路径/noproxy.txt` 和可选的 `gfwlist` 路径。仅 IPv6 CIDR 的浏览器 PAC 有[已知限制](https://github.com/gsmlg-ci/proxy-server/issues/1)。
+
+<a id="shared"></a>
+## 网站、代理与 VPN 共享 443
+
+[Caddyfile.gateway](Caddyfile.gateway) 包含三个域名和同一个 `route`。先替换所有出现的域名，再将 `respond @web "Ordinary site"` 换成自己的站点处理逻辑，如 `reverse_proxy @web 127.0.0.1:9000`。保持 `forward_proxy` 在最前、VPN 匹配器在普通网站之前、兜底 404 在最后。
+
+```bash
+../caddy validate --adapter caddyfile --config Caddyfile.gateway \
+  --envfile ../secrets/proxy.env --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.gateway \
+  --envfile ../secrets/proxy.env --envfile ../secrets/vpn.env
+```
+
+| 从客户端访问 | 网关如何处理 |
+| --- | --- |
+| `www.example.com` | 同时检查 SNI 和 Host，普通 HTTPS/H3 网站仍由 Caddy 处理 |
+| `proxy.example.com` | TLS SNI 选择代理，HTTP Host 可以是另一个目标。不要在该监听器全局启用 `strict_sni_host` |
+| `vpn.example.com` | `packet_conn_wrappers` 将该 SNI 的原生 QUIC 和 H3 分给 VPN，站点里的 `vpn @vpn office` 提供 H2。VPN 的 SNI 与 HTTP authority 要一致 |
+
+VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、UDP 包装器和站点处理器必须引用同一个服务名。共享端口时不要再为该服务单独写 UDP `listen`。先用 `curl --http2 https://www.example.com/` 检查站点，有 H3 支持时再用 `curl --http3-only https://www.example.com/`。接着运行前两节的代理、VPN 和 DNS 测试，普通网页成功只说明网站可访问。
+
+<a id="vpn-options"></a>
+## VPN 参数和分流
+
+### 服务端授权
+
+| 字段 | 用途与约束 |
+| --- | --- |
+| `server_names` | 用空格分隔的精确 TLS 域名，不支持通配符。默认由 Caddy 管理证书，独立 VPN TLS 也可配置 `certificate <cert.pem> <key.pem>`，HTTP 站点仍需正确的 TLS 配置 |
+| `mtu`、`max_connections`、`idle_timeout` | 默认内层 MTU 1280、QUIC 连接上限 256、空闲时间 2 分钟。Caddyfile 时长写作 `2m`，原生 JSON 时长为纳秒 |
+| `identity <名称>` | 每台设备配置独立身份和唯一 `token`。可重复身份块。每个身份的 `max_flows` 默认为 256 |
+| `modes` | `tcp` 支持 SOCKS/HTTP 的 TCP 流和 DNS TCP，`udp` 支持 UDP 关联和 DNS UDP，`ip` 传递完整 IP 包并需要 TUN。按需组合 |
+| `allowed_cidrs`、`allowed_ports` | 必须明确列出允许的目标网段。省略端口限制表示允许这些网段中的所有端口。端口列表不能留空。IP 模式逐包检查源地址和目标授权 |
+| `addresses`、`routes`、`dns` | 身份的 `addresses` 授权客户端源地址，静态地址用 IPv4 /32 或 IPv6 /128。`routes` 和 `dns` 下发给客户端，不会扩大访问授权 |
+| `device` | 服务端 TUN 的 `name`、`addresses`、`routes`、`dns`、`mtu` 和开关 `configure`。这里的地址属于网关，不能填成客户端地址 |
+
+也可在全局 `vpn`、单个 `server` 或单个 `client` 块中用 `config /绝对路径/文件.json` 加载相应层级的对象。完整 Caddy JSON 的位置为 `apps.vpn.servers.<名称>` 和 `apps.vpn.clients.<名称>`。配置包中的四个客户端 JSON 都是单个客户端对象，不能直接作为整份 Caddy JSON 启动。
+
+### 客户端出口与传输选择
+
+| JSON 字段 | 用法 |
+| --- | --- |
+| `outbounds.<名称>.address` | 实际拨号目标，必须带端口，如 `vpn.example.com:443`。IPv6 字面地址要写成 `[地址]:443` |
+| `server_name`、`ca_file` | `server_name` 用于 SNI、证书校验和 HTTP authority，即使拨数字 IP 也需填写证书域名。私有 CA 可用 `ca_file` 加载 PEM 根证书 |
+| `token_env` 或 `token` | 每个出口只选一种凭据来源。建议使用环境变量。备用出口也要有正确的凭据 |
+| `protocols`、`dial_timeout_ms` | 默认依次尝试 `quic`、`h3`、`h2`，默认每种传输建立超时 3000 毫秒，范围 100–120000 毫秒。已知 UDP 不通可直接设置 `["h2"]` |
+| `default_outbound` | 必填。纯代理可指定出口、组、`REJECT` 或明确的 `DIRECT`。TUN 必须能从默认出口获得 VPN 地址 |
+| `socks_listen`、`http_listen`、`dns_listen` | 分别配置 SOCKS5、HTTP 和 DNS 本地监听。示例端口为 1080、8080、1053。DNS 同时绑定 UDP 和 TCP |
+| `dns_upstream`、`dns_outbound` | 启用 DNS 时指定上游地址和端口。显式 `dns_outbound` 优先于本地 DNS 规则。省略它即可按请求来源、查询名、协议和入口分流 |
+| `tun`、`egress_interface`、`direct_device` | 无 `tun` 为纯代理模式。`egress_interface` 可指定物理出口。TUN 的 `DIRECT` 需要额外的包出口和系统路由策略 |
+
+原生 QUIC 和 H3 都依赖 UDP 443，IP/UDP 数据使用 DATAGRAM。H2 使用 TCP 443 上的可靠 Capsule。TCP 代理走独立双向流。切换协议只适用于允许重试的建连失败，证书、认证和访问策略失败会终止本次请求。已发送 Open 且结果不明确的请求不会自动跨协议、跨节点或改成直连重放。
+
+### 多出口示例
+
+在 [vpn-client-rules.json](vpn-client-rules.json) 替换两个网关、内网域名和探测 URL。使用与主网关不同的凭据，把备用令牌以 `VPN_BACKUP_TOKEN=实际值` 单独保存在受保护的 `../secrets/backup.env`。确保两个网关都允许访问 DNS 和探测目标。停止之前的同端口客户端，再启动这份配置。
+
+```bash
+export VPN_CLIENT_CONFIG="$PWD/vpn-client-rules.json"
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-client \
+  --envfile ../secrets/vpn.env --envfile ../secrets/backup.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-client \
+  --envfile ../secrets/vpn.env --envfile ../secrets/backup.env
+```
+
+规则自上而下，首次命中生效。该示例按以下顺序处理。
+
+1. 来自 `127.0.0.2/32` 的请求命中 `SRC-IP-CIDR` 并被拒绝。使用实际对端地址，HTTP 请求头不能改变来源。
+2. 其他 DNS 入口请求走 `available` 组，`fallback` 按成员顺序选择可用节点。
+3. 目标域名后缀为 `office.example.com` 或目标地址落在 `10.20.0.0/16` 时命中 `internal` 规则集，走 `fast` 组。`url-test` 按示例每 60 秒通过各节点探测配置的 HTTP 地址（默认 30 秒，范围 5–3600 秒），健康状态只影响新流。探测依赖服务端的 TCP 授权。
+4. 其余请求由 `default_outbound` 拒绝。需要手动指定节点时，可配置 `{"type":"select","members":["office","backup"],"selected":"office"}` 作为一个组。组成员为具体出口或显式直连，不能嵌套组。
+
+其他匹配类型还包括 `DOMAIN`、`DOMAIN-KEYWORD`、`DST-PORT`、`NETWORK` 和 `MATCH`。入口名为 `socks`、`http`、`dns`、`tun`。规则集成员只写匹配条件，出口写在引用它的顶层规则上。使用独立加密 DNS 或多个域名共用同一 IP 时，TUN 可能无法确定域名，请同时配置适用的 IP 规则。
+
+<a id="tun"></a>
+## Linux TUN
+
+### 静态地址
+
+网关选 [Caddyfile.vpn-tun](Caddyfile.vpn-tun)，工作站选 [vpn-client-tun.json](vpn-client-tun.json)。两端需要 Linux、`/dev/net/tun`、`iproute2` 和 `CAP_NET_ADMIN`。绑定物理接口有时还需要 `CAP_NET_RAW`。选择未使用的设备名和不与现有网络重叠的网段。
+
+| 位置 | 示例值 | 含义 |
+| --- | --- | --- |
+| 网关 `identity.device` | `vpn-laptop`、`10.77.0.1/30` | 网关启动时创建，设备离线后仍存在 |
+| 网关 `identity.addresses` | `10.77.0.2/32` | 只授权这台工作站使用该地址 |
+| 工作站 `tun.addresses` | `10.77.0.2/30` | 本地 `vpn0` 的接口地址，Linux 自动生成直连网段路由 |
+| 网关 `identity.routes` | `10.20.0.0/16` | 下发内网路由。示例还授权访问网关 `10.77.0.1/32`，便于测试 |
+
+网关和工作站分别执行对应命令。工作站启动前确认 VPN 域名及备用节点都能通过原网络解析。自动配置路由前会固定端点并保护物理出口。保留默认 MTU 1280，遇到大包问题还应检查路径 MTU 和 ICMP 回报。
+
+```bash
+# 网关
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-tun --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-tun --envfile ../secrets/vpn.env
+```
+
+```bash
+# 工作站
+export VPN_CLIENT_CONFIG="$PWD/vpn-client-tun.json"
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+```
+
+在工作站另开终端验证。到内网的路由应经过 `vpn0`，到公网 VPN 端点仍应走原物理出口。
+
+```bash
+ip address show dev vpn0
+ip route get 10.20.0.10
+ping -c 3 10.77.0.1
+curl --noproxy '*' http://10.20.0.10/
+```
+
+- **网关转发和回程**需要运维配置。在网关检查 `sysctl net.ipv4.ip_forward` 和防火墙转发策略。在内网路由器上将 `10.77.0.0/30` 的下一跳设为网关的内网地址，或按本地策略配置源 NAT。插件不会自动开启全局转发、NAT 或改防火墙。全网出口还需要显式授权和下发所需的默认路由。
+- `tun.configure: true` 自动配置地址和路由。`false` 仍是 TUN 模式，接口和路由由运维管理，必须保证端点不递归进入隧道。删除整个 `tun` 才进入纯代理模式。手动指定的 `tun.routes`、`tun.dns` 各自优先于下发配置。自动设置接口 DNS 需要 systemd-resolved 和 `resolvectl`。
+- 如需网关主动 ping 工作站，在静态示例的 `outbounds.office` 内加入 `"allow_ping_from": "10.77.0.1"`。仅允许指定对端向本地显式配置、且本次会话分配的地址发起受限 ICMP Echo。默认仍拒绝无对应流的入站包。
+- TUN 规则使用 `DIRECT` 时须配置 `direct_device`，并自行提供策略路由、转发与回程。单独增加一块 TUN 不会产生可用的直连出口。现有流固定出口，重连不保证已有 TCP 流继续。规则路由丢弃分片 IP 包。
+
+### 外部 DHCPv4、mDNS 与通知脚本
+
+使用 [Caddyfile.vpn-dhcp](Caddyfile.vpn-dhcp) 替换静态网关配置，工作站将 `VPN_CLIENT_CONFIG` 改为 `"$PWD/vpn-client-dhcp.json"`。按静态地址一节的命令分别校验和启动，网关命令中的文件名也要换成 `Caddyfile.vpn-dhcp`。
+
+1. **DHCPv4** 由现有 DHCP 服务器分配地址。示例向 `10.20.0.2` 单播中继，网关 `vpn-laptop` 使用 `10.77.0.1/24`。为 `10.77.0.0/24` 建作用域，排除网关地址，按 `giaddr` 选择地址池。配置到中继地址及租约网段的回程，允许双方 UDP 67。网关需要绑定低端口的权限。工作站不运行 DHCP 客户端，也不要配置静态 IPv4，成功后会得到租约地址 /32。
+2. **路由与 DNS** 以身份显式配置为先。若需接收 DHCP 指定的无类别路由或 DNS，在 `dhcp` 内分别设置 `allowed_routes`、`allowed_dns` 白名单。默认不采纳，DHCP DNS 仅为会话信息。租约失效会结束关联。多设备使用不同 TUN 名、不同网关 /32 和各自租约的回程路由。
+3. **mDNS** 必须双端启用。分别把 `interfaces` 改为本机的 TUN 名和支持组播的 LAN 网卡，示例为服务端 `vpn-laptop eth0`、客户端 `vpn0 eth0`。按需启用 IPv4 / IPv6，允许共享 UDP 5353 和绑定接口所需的权限。示例只反射双方共同允许的 `_ssh._tcp`、`_ipp._tcp`。省略 `services` 会扩大发现范围。只用 DHCP 时删除两端的 `mdns`。服务发现不会自动授权访问。
+4. **连接通知** 可取消服务器模板中的 `on_connect`、`on_disconnect` 注释，或在客户端对应出口配置同名 JSON 字段。路径必须指向受保护的绝对可执行文件。程序以服务身份直接运行，不传参数，不继承服务环境，输出会被丢弃。可读取 `VPN_EVENT`、`VPN_ROLE`、`VPN_SESSION_ID`、`VPN_INTERFACE`、`VPN_CLIENT_IP`、`VPN_PROTOCOL` 和断开时的 `VPN_DISCONNECT_REASON`。按会话 ID 幂等处理。事件代表已认证 IP 会话的建立和断开，接口可以一直存在。
+
+<a id="docker"></a>
+## 容器部署
+
+以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
+
+```bash
+image=gsmlg/caddy:v2.11.9
+docker pull "$image"
+docker run --rm --env-file ../secrets/proxy.env --env-file ../secrets/vpn.env \
+  -v "$PWD:/etc/caddy:ro" "$image" \
+  caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile.gateway
+docker run -d --name caddy-gateway --restart unless-stopped \
+  -p 80:80/tcp -p 443:443/tcp -p 443:443/udp \
+  --env-file ../secrets/proxy.env --env-file ../secrets/vpn.env \
+  -v "$PWD:/etc/caddy:ro" -v caddy_data:/data -v caddy_config:/config \
+  "$image" caddy run --adapter caddyfile --config /etc/caddy/Caddyfile.gateway
+docker logs --tail 50 caddy-gateway
+```
+
+保留 `/data` 中的证书和 `/config` 中的状态。更换镜像或环境变量后重建容器，复用相同的命名卷。只有配置内容变动时可在容器内加载。
+
+```bash
+docker exec caddy-gateway caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile.gateway
+docker exec caddy-gateway caddy reload --adapter caddyfile --config /etc/caddy/Caddyfile.gateway
+```
+
+- 运行 TUN 模板时另加 `--device=/dev/net/tun --cap-add=NET_ADMIN`，按实际需要授予 `NET_RAW`。TUN、路由、转发和 mDNS 都在容器网络命名空间内生效。Alpine 不带 `resolvectl`，请在外部管理接口 DNS。
+- 本地代理绑定回环，常规端口映射无法直接访问容器自己的 `127.0.0.1`。Linux 工作站可直接运行二进制，或在明确允许共享主机网络时使用以下命令。确认主机的管理和代理端口空闲。
+
+```bash
+docker run --rm --network host --env-file ../secrets/vpn.env \
+  -e VPN_CLIENT_CONFIG=/etc/caddy/vpn-client.json \
+  -v "$PWD:/etc/caddy:ro" "$image" \
+  caddy run --adapter caddyfile --config /etc/caddy/Caddyfile.vpn-client
+```
+
+<a id="systemd"></a>
+## systemd 部署
+
+以下示例用于有 `caddy` 服务账号的 Linux 网关。先把校验过的二进制安装为 `/usr/local/bin/caddy`，将选好的网关模板保存为 `/etc/caddy/Caddyfile`，将所需凭据文件放到 `/etc/caddy/`，所有者为 root、权限 0600。确保服务账号可读配置并可执行二进制。已有 Caddy 服务时修改原服务，避免重复监听。
+
+保存为 `/etc/systemd/system/caddy-gateway.service`。只保留模板需要的 `EnvironmentFile` 行。纯代理和共享网关无需 `NET_ADMIN`。
+
+```ini
+[Unit]
+Description=Caddy gateway
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+WorkingDirectory=/etc/caddy
+StateDirectory=caddy
+Environment=HOME=/var/lib/caddy
+Environment=GODEBUG=http2xconnect=1
+EnvironmentFile=/etc/caddy/vpn.env
+EnvironmentFile=/etc/caddy/proxy.env
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStartPre=/usr/local/bin/caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+ExecStart=/usr/local/bin/caddy run --adapter caddyfile --config /etc/caddy/Caddyfile
+ExecReload=/usr/local/bin/caddy reload --adapter caddyfile --config /etc/caddy/Caddyfile
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now caddy-gateway
+sudo systemctl status caddy-gateway
+sudo journalctl -u caddy-gateway -n 50 --no-pager
+```
+
+用于 TUN 时，在 `AmbientCapabilities` 中追加 `CAP_NET_ADMIN` 和必要的 `CAP_NET_RAW`，并允许访问 TUN 设备。用于工作站时，将客户端入口保存为对应服务的 Caddyfile，增加 `Environment=VPN_CLIENT_CONFIG=/etc/caddy/vpn-client.json`，移除不用的凭据和低端口能力。多出口配置增加备用令牌对应的 `EnvironmentFile`。
+
+<a id="troubleshooting"></a>
+## 更新、停止与排查
+
+- 前台运行可用 Ctrl+C 正常退出，后台进程可用 `../caddy stop`。systemd 使用 `sudo systemctl stop caddy-gateway`，容器使用 `docker stop caddy-gateway`。正常停止后检查自建的路由和设备已释放。
+- 调整网页内容或普通路由后，先按原命令校验，再执行 `../caddy reload --adapter caddyfile --config Caddyfile.gateway` 或 `sudo systemctl reload caddy-gateway`。客户端 JSON 更新也要重新读取，执行 reload 时保持相同的 `VPN_CLIENT_CONFIG`。凭据或 ACL 变更会使受影响的会话重新鉴权。
+- 修改环境、二进制、VPN 监听器、SNI 归属、UDP 包装器绑定、IP 身份集合、TUN 参数或现有客户端资源配置时，安排重启。systemd 单元变更后先 `sudo systemctl daemon-reload` 再 `sudo systemctl restart caddy-gateway`。不要在两代配置中同时占用同一设备或默认路由。
+
+| 现象 | 优先检查 |
+| --- | --- |
+| `unknown directive` 或 `unknown forward proxy option` | 校验 SHA256 和模块来源，确认已使用本次构建。删去旧插件选项，按新模板重建授权 |
+| 代理 400 / 505 | 普通 HTTP 的目标协议头是否齐全，是否误用了 H1 直连只开 H3/H2 的服务端。先试本地 3128 |
+| 代理 407 / 403 | 分别核对账号密码、目标是否为允许的公网地址和端口。内网访问改用 VPN 授权 |
+| 代理 502 | 检查中继到代理的 TLS、代理端 DNS 和到目标的 TCP 连通性。若已提交请求，先确认目标是否处理过 |
+| TLS 证书错误或 VPN 421 | 检查 DNS、证书链、`server_name`、SNI、站点 Host 和站点引用的服务名。检查是否启用了全局 SNI 强校验 |
+| VPN TCP 正常，但 H2 的 UDP/IP 不通 | 确认进程启动前已有 `GODEBUG=http2xconnect=1`，重启后单独用 `["h2"]` 测试。再检查 `modes`、网段和端口 |
+| 只能用 H2 | 确认 UDP 443、防火墙、前置转发、`packet_conn_wrappers` 和路径 MTU。H3 和原生 QUIC 都需要 UDP |
+| DNS 超时 | 检查 1053 的 UDP/TCP、上游地址及 53 端口的双协议授权。确认 `dns_outbound` 是否覆盖了来源规则 |
+| 能 ping 网关却无法访问内网 | 检查网关转发、内网回程或 NAT、授权目标、客户端 `ip route get` 和宿主机防火墙 |
+| `lease_unavailable` 或没有发现服务 | 检查 DHCP 作用域、UDP 67、回程和地址冲突。mDNS 另查双端接口名、服务交集、UDP 5353 和组播权限 |
+| 找不到 JSON 或端口已占用 | 检查工作目录、容器内绝对路径、管理端口和本地监听。用 `ss -lntup` 查看占用 |
+
+## 版本对应的参考资料
+
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/spec/PROTOCOL.md)
+- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)

@@ -1,0 +1,40 @@
+{
+	vpn {
+		server office {
+			server_names vpn.example.com
+			identity laptop {
+				token {env.VPN_TOKEN}
+				modes tcp udp
+				allowed_cidrs 10.20.0.0/16
+				allowed_ports 22 53 80 443
+			}
+		}
+	}
+	servers {
+		packet_conn_wrappers {
+			vpn office
+		}
+	}
+}
+
+# SNI selects the forward proxy. The HTTP authority is the target host.
+https://, proxy.example.com, vpn.example.com, www.example.com {
+	route {
+		forward_proxy proxy.example.com {
+			basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}
+			protocols h3 h2
+			ports 80 443
+		}
+
+		@vpn host vpn.example.com
+		vpn @vpn office
+		respond @vpn "VPN gateway"
+
+		@web {
+			host www.example.com
+			expression `{http.request.tls.server_name} == "www.example.com"`
+		}
+		respond @web "Ordinary site"
+		respond 404
+	}
+}

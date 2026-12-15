@@ -1,0 +1,17 @@
+{
+  "outbounds": {
+    "office": {
+      "address": "vpn.example.com:443",
+      "server_name": "vpn.example.com",
+      "token_env": "VPN_TOKEN",
+      "protocols": ["quic", "h3", "h2"],
+      "mdns": {
+        "interfaces": ["vpn0", "eth0"],
+        "ipv4": true,
+        "services": ["_ssh._tcp", "_ipp._tcp"]
+      }
+    }
+  },
+  "default_outbound": "office",
+  "tun": {"name": "vpn0", "configure": true}
+}
