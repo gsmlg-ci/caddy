@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml/badge.svg)](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml)
 
-**[中文配置指南与示例](examples/README.md)** · [Download all example configurations](https://github.com/gsmlg-ci/caddy/releases/latest/download/caddy-config.tar.gz)
+**[中文配置指南与示例](examples/README.md)** · [Download all example configurations](https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.1/caddy-config.tar.gz)
 
 Docker image published to:
 - `docker.io/gsmlg/caddy`
@@ -24,14 +24,30 @@ docker pull gsmlg/caddy:latest
 docker pull ghcr.io/gsmlg-dev/caddy:latest
 ```
 
+## SecretHub authentication
+
+Use the `v2.11.9-gsmlg.1` image or binary for this integration. The stable
+`v2.11.9` tag is unchanged. The [Linux example](examples/Caddyfile.secrethub)
+uses separate Agent sockets for HTTP Basic and proxy authentication.
+The proxy delegates only after TLS SNI and protocol selection. A denied
+request receives a challenge, and an unavailable Agent returns 503.
+Existing authenticated tunnels stay open until their normal end.
+
+The client certificate verifier supports signed CA and CRL bundles.
+Follow the [Agent setup and client PKI guide](https://github.com/gsmlg-dev/secrethub/blob/b3e1780965e18fb42fac339c881d56b5e463f82f/docs/deployment/caddy-authentication.md)
+before activating a site. Keep management interfaces behind mandatory mTLS.
+Check the assembled binary with `python3 scripts/check-secrethub-auth.py ./caddy`
+on Linux with OpenSSL installed.
+
 ## Forward proxy
 
 The binary and image include GSMLG's `forward_proxy`, `proxy_server`,
 `proxy_client` and `proxy_pac` handlers. The standalone `forward_proxy`
-requires a TLS domain and at least one `basic_auth` account. It accepts
+requires a TLS domain and either static `basic_auth` accounts or a single
+Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-This v2.11.9 reissue includes `github.com/gsmlg-dev/caddy-plugins@v0.1.0-rc.1.0.20261216164412-342dbf0f9ac6`.
+The v2.11.9-gsmlg.1 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.1.0-rc.2`.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -49,7 +65,7 @@ See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](ex
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -70,7 +86,10 @@ packages must be available there before running the release workflow.
 The manifest replaces the [retracted lz4 v4.1.29](https://github.com/pierrec/lz4/pull/251)
 pulled in by the cache handler with v4.1.35.
 
-The manual release workflow takes a stable version without the `v` prefix.
+The manual workflow takes an upstream version without the `v` prefix.
+Append `-gsmlg.N` to publish a numbered distribution prerelease built
+against that upstream version. This leaves stable tags and both
+`latest` images untouched. Use a new number for each distribution build.
 Leave `replace_from` empty for new releases. An explicitly authorized reissue
 requires the current lightweight tag's full SHA and a descendant commit.
 The workflow checks modules, proxy behavior, VPN port sharing, reload and
@@ -85,7 +104,7 @@ docker run --rm --entrypoint caddy gsmlg/caddy list-modules --packages
 
 For local development, set `CADDY_PLUGINS_DIR` to the absolute path of the
 `gsmlg-dev/caddy-plugins` checkout. Build and inspect the binary from this
-directory with Go 1.26.9 or newer and xcaddy v0.4.7.
+directory with Go 1.27.3 or newer and xcaddy v0.4.7.
 
 ```bash
 go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7

@@ -1,10 +1,8 @@
-# Caddy v2.11.9 配置指南
+# Caddy v2.11.9-gsmlg.1 配置指南
 
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
-> [!WARNING]
-> **本次在同一个 `v2.11.9` 标签下重新发布。** 请重新下载并校验，或重新拉取镜像并重建容器。仅看 `caddy version` 无法区分不同构建。使用 Nix 等固定哈希的包管理器时，请同步更新对应平台的文件哈希。
-> `forward_proxy` 需要 TLS 域名和 Basic 账号，直接连接目标。新构建默认开启 `hide_ip` 和 `hide_via`。旧的 `upstream`、`acl` 会使服务端配置校验失败。请先阅读[正向代理配置](#forward-proxy)。
+本次使用独立标签 `v2.11.9-gsmlg.1`，基于 Caddy v2.11.9，保留原有稳定版和镜像的 `latest` 标签。请按下方步骤校验下载摘要和模块版本。
 
 [下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
@@ -12,6 +10,7 @@
 
 | 需求 | 服务端 | 客户端 |
 | --- | --- | --- |
+| 在 Linux 上通过 SecretHub Agent 验证网站和正向代理凭据 | [Caddyfile.secrethub](Caddyfile.secrethub) | 分别使用 HTTP Basic 和 Proxy Basic |
 | 网站、正向代理、VPN 共用 443 | [Caddyfile.gateway](Caddyfile.gateway) | 按需使用下方两种本地代理 |
 | 公网 HTTP 和 HTTPS CONNECT 代理 | [Caddyfile.forward-proxy](Caddyfile.forward-proxy) 或 [Caddyfile.proxy-server](Caddyfile.proxy-server) | [Caddyfile.proxy-client](Caddyfile.proxy-client) 提供本地中继和 PAC，也可直接用支持 HTTPS 代理的客户端 |
 | 通过 SOCKS5、HTTP、DNS 访问内网 | [Caddyfile.vpn-server](Caddyfile.vpn-server) | [Caddyfile.vpn-client](Caddyfile.vpn-client) 加 [vpn-client.json](vpn-client.json) |
@@ -24,12 +23,12 @@
 <a id="prepare"></a>
 ## 下载与准备
 
-在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[正式版下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9)。
+在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[本次构建下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9-gsmlg.1)。
 
 ```bash
 (
   set -e
-  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9
+  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.1
   binary=caddy_linux_amd64
   for name in "$binary" caddy-config.tar.gz SHA256SUMS; do
     curl -fL --retry 3 "$base/$name" -o "$name"
@@ -45,7 +44,7 @@ cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.1.0.20261216164412-342dbf0f9ac6`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.2`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -106,6 +105,12 @@ dig @127.0.0.1 -p 1053 +tcp app.office.example.com A
 
 `socks5h` 将域名交给代理处理。SOCKS5 还支持 UDP ASSOCIATE，HTTP 入口支持普通 HTTP 和 HTTPS CONNECT。三个地址都只接受数字形式的回环监听地址。删除不需要的 `*_listen` 字段即可关掉对应入口。DNS 监听不会自动修改系统解析器，应用要显式使用该端口。
 
+## 使用 SecretHub Agent 验证客户端
+
+在 Linux 上用 `../caddy list-modules | grep secrethub` 确认包含 `tls.client_auth.verifier.secrethub_client_auth`、`http.handlers.secrethub_client_auth` 和 `http.handlers.secrethub_http_auth`。按 [Agent 与客户端 CA、CRL 配置说明](https://github.com/gsmlg-dev/secrethub/blob/b3e1780965e18fb42fac339c881d56b5e463f82f/docs/deployment/caddy-authentication.md) 准备独立的绑定、授权和套接字。保持 SecretHub 管理入口的强制 mTLS。
+
+[Caddyfile.secrethub](Caddyfile.secrethub) 中的网站使用 `secrethub_http_auth` 的 `basic` 模式，正向代理在 `forward_proxy` 内配置 `secrethub_auth`。同一个代理只能选择一种认证方式。缺少凭据或校验失败时，网站返回 401，代理返回 407。Agent 或 Core 不可用时返回 503。禁用或轮换绑定会影响后续请求，既有 CONNECT 隧道保持到连接结束。先在隔离环境中验证，生产切换前确认恢复路径可用。
+
 <a id="forward-proxy"></a>
 ## 正向代理与 PAC
 
@@ -121,7 +126,7 @@ dig @127.0.0.1 -p 1053 +tcp app.office.example.com A
 | 配置 | 含义 |
 | --- | --- |
 | `forward_proxy proxy.example.com` 或 `proxy_server proxy.example.com` | 参数是入站 TLS SNI 域名。保留站点地址里的 `https://,` 和显式的 `route` 顺序，HTTP Host 或 CONNECT authority 表示代理目标 |
-| `basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}` | 至少配置一个账号。可重复此行添加用户名各异的账号。无效凭据返回 407 |
+| `basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}` | 静态模式至少配置一个账号，可重复添加不同用户。与 `secrethub_auth` 互斥。无效凭据返回 407 |
 | `protocols h3 h2` | 服务端允许的协议集合，可列 `h1`、`h2`、`h3`。省略时 `forward_proxy` 默认 H3/H2，`proxy_server` 也接受 H1。两个示例都显式限制为 H3/H2 |
 | `ports 80 443` | 目的 TCP 端口白名单，默认为 80 和 443。要增加 8443 写 `ports 80 443 8443`，列表会整体替换 |
 | `hide_via true` | 默认移除普通 HTTP 请求头、请求尾部字段和最终响应头里的 `Via`。设为 `false` 时保留原有链路信息，并在请求头和响应头中追加 Caddy 的 `Via` |
@@ -300,10 +305,10 @@ curl --noproxy '*' http://10.20.0.10/
 <a id="docker"></a>
 ## 容器部署
 
-以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
+以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9-gsmlg.1`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
 
 ```bash
-image=gsmlg/caddy:v2.11.9
+image=gsmlg/caddy:v2.11.9-gsmlg.1
 docker pull "$image"
 docker run --rm --env-file ../secrets/proxy.env --env-file ../secrets/vpn.env \
   -v "$PWD:/etc/caddy:ro" "$image" \
@@ -397,6 +402,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/spec/PROTOCOL.md)
-- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/spec/PROTOCOL.md)
+- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9-gsmlg.1/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
