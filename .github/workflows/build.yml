@@ -88,11 +88,12 @@ jobs:
           GOARCH: ${{ matrix.platforms.arch }}
           CADDY_VERSION: ${{ needs.setup-caddy-version.outputs.caddy_version }}
           CGO_ENABLED: "0"
-          XCADDY_GO_BUILD_FLAGS: "-trimpath -ldflags '-w -s'"
+          XCADDY_GO_BUILD_FLAGS: "-tags=http2legacy -trimpath -ldflags '-w -s'"
         run: |
           binary="caddy_${GOOS}_${GOARCH}"
           xargs xcaddy build "$CADDY_VERSION" --output "$binary" < xcaddy.args
           go version -m "$binary" > build-info.txt
+          grep -Fq -- '-tags=http2legacy' build-info.txt
           grep -Fq "GOOS=$GOOS" build-info.txt
           grep -Fq "GOARCH=$GOARCH" build-info.txt
           awk -v ver="$CADDY_VERSION" '$2 == "github.com/caddyserver/caddy/v2" && $3 == ver { found = 1 } END { exit !found }' build-info.txt
@@ -132,15 +133,6 @@ jobs:
       - name: Verify SecretHub Basic and delegated proxy authentication
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         run: python3 scripts/check-secrethub-auth.py ./caddy_linux_amd64
-      # Build the VPN test client with the plugin's Go 1.26 baseline. Go 1.27's
-      # HTTP/2 client rejects its extended CONNECT pseudo-header before sending it.
-      # The server under test is still the unmodified Go 1.27 release binary.
-      - name: Select the VPN client toolchain
-        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-          cache: false
       - name: Test proxy handlers, VPN port sharing and Caddy reload
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         env:
@@ -151,8 +143,8 @@ jobs:
           export VPN_CADDY_BINARY="$PWD/caddy_linux_amd64"
           plugin=$(awk '$1 == "vpn" { print $3 "@" $2 }' modules.txt)
           source_dir=$(go mod download -json "$plugin" | jq -er .Dir)
-          go test -C "$source_dir" -mod=readonly -count=1 ./forwardproxy/... ./proxy-server/...
-          go test -C "$source_dir" -mod=readonly -count=1 -v ./vpn/integration \
+          go test -C "$source_dir" -tags=http2legacy -mod=readonly -count=1 ./forwardproxy/... ./proxy-server/...
+          go test -C "$source_dir" -tags=http2legacy -mod=readonly -count=1 -v ./vpn/integration \
             -run '^TestCaddyBinarySharedPortAndReload$' | tee vpn-test.log
           grep -q '^--- PASS: TestCaddyBinarySharedPortAndReload ' vpn-test.log
       - name: Validate configuration examples

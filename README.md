@@ -80,6 +80,11 @@ does not include `resolvectl` or systemd-resolved.
 ## Build
 
 The release binaries and Docker image use the same [plugin list](xcaddy.args).
+The builds and VPN tests select the `http2legacy` build tag on Go 1.27.
+This keeps the x/net HTTP/2 transport that supports the VPN client's
+extended CONNECT requests. The default Go 1.27 transport rejects the
+`:protocol` pseudo-header before sending the request.
+
 The default Caddy version is v2.11.9. These builds fetch the GSMLG packages
 from the public `github.com/gsmlg-dev/caddy-plugins` module. New plugin
 packages must be available there before running the release workflow.
@@ -108,6 +113,7 @@ directory with Go 1.27.3 or newer and xcaddy v0.4.7.
 
 ```bash
 go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
+export XCADDY_GO_BUILD_FLAGS='-tags=http2legacy -trimpath'
 xargs xcaddy build v2.11.9 --output ./caddy \
   --replace "github.com/gsmlg-dev/caddy-plugins=${CADDY_PLUGINS_DIR:?set the plugin checkout path}" < xcaddy.args
 ./caddy list-modules --packages
