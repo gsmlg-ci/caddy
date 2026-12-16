@@ -24,6 +24,8 @@ https://, proxy.example.com, vpn.example.com, www.example.com {
 			basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}
 			protocols h3 h2
 			ports 80 443
+			hide_via true
+			hide_ip true
 		}
 
 		@vpn host vpn.example.com
