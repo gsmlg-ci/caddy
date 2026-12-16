@@ -31,10 +31,17 @@ The binary and image include GSMLG's `forward_proxy`, `proxy_server`,
 requires a TLS domain and at least one `basic_auth` account. It accepts
 HTTP/3 and HTTP/2 by default.
 
+This v2.11.9 reissue includes `github.com/gsmlg-dev/caddy-plugins@v0.1.0-rc.1.0.20261216164412-342dbf0f9ac6`.
+Check the module version with `caddy list-modules --skip-standard --packages --versions`.
+Both `forward_proxy` and `proxy_server` default to `hide_via true` and
+`hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
+headers. The two settings can be disabled independently. A bare `hide_via`
+or `hide_ip` also enables that setting.
+
 When upgrading from `caddyserver/forwardproxy`, migrate the Caddyfile before
 switching binaries. The GSMLG handler dials destinations directly and
-rejects legacy options such as `upstream`, `acl`, `hide_ip` and `hide_via`.
-Review access controls before switching. Upgrade the local relay first so it
+rejects the legacy `upstream` and `acl` options. Review any access controls
+previously enforced by an upstream proxy. Upgrade the local relay first so it
 supplies `Proxy-Target-Scheme: http` for ordinary HTTP over H2 and H3.
 Standard HTTPS CONNECT is unchanged.
 See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](examples/Caddyfile.proxy-server),
@@ -42,7 +49,7 @@ See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](ex
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.

@@ -3,8 +3,8 @@
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
 > [!WARNING]
-> **本次在同一个 `v2.11.9` 标签下重新发布。** 已下载过的用户请重新下载并校验，或重新拉取镜像并重建容器。仅看 `caddy version` 无法区分两次构建。
-> `forward_proxy` 已改用 GSMLG 实现，需要 TLS 域名和 Basic 账号。旧的 `upstream`、`acl`、`hide_ip`、`hide_via` 会使配置校验失败。请先阅读[正向代理配置](#forward-proxy)，核对新策略再上线。
+> **本次在同一个 `v2.11.9` 标签下重新发布。** 请重新下载并校验，或重新拉取镜像并重建容器。仅看 `caddy version` 无法区分不同构建。使用 Nix 等固定哈希的包管理器时，请同步更新对应平台的文件哈希。
+> `forward_proxy` 需要 TLS 域名和 Basic 账号，直接连接目标。新构建默认开启 `hide_ip` 和 `hide_via`。旧的 `upstream`、`acl` 会使服务端配置校验失败。请先阅读[正向代理配置](#forward-proxy)。
 
 [下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
@@ -40,12 +40,12 @@
   install -m 0755 "$binary" ./caddy
   tar -xzf caddy-config.tar.gz
 )
-./caddy list-modules --skip-standard --packages | grep 'github.com/gsmlg-dev/caddy-plugins'
+./caddy list-modules --skip-standard --packages --versions | grep -F 'github.com/gsmlg-dev/caddy-plugins'
 cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.1.0.20261216164412-342dbf0f9ac6`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -124,6 +124,18 @@ dig @127.0.0.1 -p 1053 +tcp app.office.example.com A
 | `basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}` | 至少配置一个账号。可重复此行添加用户名各异的账号。无效凭据返回 407 |
 | `protocols h3 h2` | 服务端允许的协议集合，可列 `h1`、`h2`、`h3`。省略时 `forward_proxy` 默认 H3/H2，`proxy_server` 也接受 H1。两个示例都显式限制为 H3/H2 |
 | `ports 80 443` | 目的 TCP 端口白名单，默认为 80 和 443。要增加 8443 写 `ports 80 443 8443`，列表会整体替换 |
+| `hide_via true` | 默认移除普通 HTTP 请求头、请求尾部字段和最终响应头里的 `Via`。设为 `false` 时保留原有链路信息，并在请求头和响应头中追加 Caddy 的 `Via` |
+| `hide_ip true` | 默认不发送客户端 IP。设为 `false` 时根据连接对端 IP 生成 `Forwarded` 和 `X-Forwarded-For`，不包含来源端口。无法解析对端地址时两者都省略 |
+
+两个开关相互独立。省略、只写选项名和显式写 `true` 效果相同。每项只能写一次。JSON 使用同名布尔字段。例如 `"hide_via": false, "hide_ip": true` 会标明经过代理，同时隐藏客户端 IP。
+
+服务端始终清除客户端在请求头和请求尾部字段中传入的 `Forwarded`、`X-Forwarded-For`、`X-Original-Forwarded-For`、`X-Real-IP`、`Client-IP`、`X-Client-IP`、`CF-Connecting-IP`、`CF-Connecting-IPv6`、`True-Client-IP`。CONNECT 隧道内的数据原样传输。目标仍能看到代理的出口 IP，应用也可能通过 Cookie、自定义字段或隧道内容提供身份信息。以上开关不改变访问日志。
+
+### 从 3proxy 迁移到直接代理
+
+1. 保留现有 TLS 证书和 SNI 分流。为每个代理域名配置独立的 `forward_proxy <域名>`，在同一 `route` 中按顺序排列。保留入口的 `basic_auth`，凭据由服务管理器注入。已暴露的凭据应轮换。
+2. 从服务端移除 `upstream` 和 `acl`，不再需要 3proxy 账号。原来的 `hide_ip` 和 `hide_via` 可保留。使用 HTTP/1.1 的客户端需要 `protocols h3 h2 h1`。
+3. 核对目标端口、DNS 和出口限制，先用上面的命令校验，再分别测试普通 HTTP 和 HTTPS CONNECT。在自己控制的 HTTP 站点核对收到的请求头。确认其他应用也不再依赖 3proxy 后再停用它。下文的本地中继是可选的，工作站上的 3128 与远端出口无关。
 
 **迁移时重新核对访问范围。** 新服务端直接拨号到通过检查的公网 IP，拒绝私网、回环、链路本地等地址，也不读取环境代理。旧插件的上游转发和 `acl` 规则不会迁移。若要求更细的出口限制，先配置相应网络策略。访问私有网段请使用带 `allowed_cidrs` 的 [VPN 方案](#vpn-proxy)。
 
@@ -385,6 +397,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/63e30bd5074e2d7daee5fe96b6cc29b0ea1f70c4/vpn/spec/PROTOCOL.md)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn/spec/PROTOCOL.md)
 - 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
