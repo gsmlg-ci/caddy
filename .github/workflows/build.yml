@@ -5,7 +5,7 @@ on:
     inputs:
       version:
         required: true
-        description: 'Caddy version'
+        description: 'Caddy version, optionally suffixed with -gsmlg.N for a separate distribution build'
         default: '2.11.9'
       replace_from:
         description: 'Only for an authorized reissue, enter the existing release tag’s full commit SHA'
@@ -22,16 +22,21 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: "${{ github.event.inputs.version }}"
-      caddy_version: v${{ github.event.inputs.version }}
+      caddy_version: ${{ steps.version.outputs.upstream }}
     steps:
       - uses: actions/checkout@v6
-      - name: Check stable version and release target
+      - name: Check upstream version and release target
+        id: version
         env:
           VERSION: ${{ inputs.version }}
           REPLACE_FROM: ${{ inputs.replace_from }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-gsmlg\.[1-9][0-9]*)?$ ]]
+          if [[ "$VERSION" == *-gsmlg.* ]]; then
+            test -z "$REPLACE_FROM" || { echo "Use a new distribution build number" >&2; exit 1; }
+          fi
+          echo "upstream=v${VERSION%%-*}" >> "$GITHUB_OUTPUT"
           existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
           if [[ -z "$REPLACE_FROM" ]]; then
             test -z "$existing" || { echo "Tag v$VERSION already exists" >&2; exit 1; }
@@ -74,7 +79,7 @@ jobs:
       - name: Setup golang
         uses: actions/setup-go@v6
         with:
-          go-version: '1.26.x'
+          go-version: '1.27.x'
       - name: Install xcaddy
         run: go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
       - name: Build by xcaddy
@@ -121,6 +126,12 @@ jobs:
             http.handlers.proxy_server http.handlers.proxy_pac; do
             grep -Fx "$id" gsmlg-modules.txt
           done
+          for id in tls.client_auth.verifier.secrethub_client_auth http.handlers.secrethub_client_auth http.handlers.secrethub_http_auth; do
+            awk -v id="$id" '$1 == id && $3 == "github.com/gsmlg-dev/secrethub/caddy-secrethub-pki" { ok = 1 } END { exit !ok }' modules.txt
+          done
+      - name: Verify SecretHub Basic and delegated proxy authentication
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        run: python3 scripts/check-secrethub-auth.py ./caddy_linux_amd64
       - name: Test proxy handlers, VPN port sharing and Caddy reload
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         env:
@@ -157,6 +168,13 @@ jobs:
       -
         name: Set up QEMU
         uses: docker/setup-qemu-action@v4
+      - name: Check SecretHub module registration in the ARM64 binary
+        run: |
+          chmod +x caddy_linux_arm64
+          ./caddy_linux_arm64 list-modules --skip-standard --packages --versions > modules-arm64.txt
+          for id in tls.client_auth.verifier.secrethub_client_auth http.handlers.secrethub_client_auth http.handlers.secrethub_http_auth; do
+            awk -v id="$id" '$1 == id && $3 == "github.com/gsmlg-dev/secrethub/caddy-secrethub-pki" { ok = 1 } END { exit !ok }' modules-arm64.txt
+          done
       -
         name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -190,9 +208,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           tags: |
             docker.io/gsmlg/caddy:v${{ needs.setup-caddy-version.outputs.version }}
-            docker.io/gsmlg/caddy:latest
+            ${{ !contains(needs.setup-caddy-version.outputs.version, '-gsmlg.') && 'docker.io/gsmlg/caddy:latest' || '' }}
             ghcr.io/gsmlg-dev/caddy:v${{ needs.setup-caddy-version.outputs.version }}
-            ghcr.io/gsmlg-dev/caddy:latest
+            ${{ !contains(needs.setup-caddy-version.outputs.version, '-gsmlg.') && 'ghcr.io/gsmlg-dev/caddy:latest' || '' }}
 
   publish-release:
     runs-on: ubuntu-latest
@@ -220,27 +238,31 @@ jobs:
 
           > [!WARNING]
           > **Breaking change for \`forward_proxy\` users. Migrate your Caddyfile before upgrading.**
-          > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/forwardproxy).
-          > The same directive now requires a TLS hostname and at least one \`basic_auth\` account.
+          > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/forwardproxy).
+          > The same directive now requires a TLS hostname and either static \`basic_auth\` accounts or Linux \`secrethub_auth\` delegation.
           > Both HTTP and CONNECT dial allowed public destinations directly. Remove the server-side \`upstream\` and \`acl\` options and review any restrictions previously enforced by 3proxy.
-          > If you already downloaded this version, fetch it again and verify the new checksums or pull the image again. Update pinned download hashes, including Nix package hashes.
+
+          ### SecretHub
+
+          The signed client CA and CRL verifier checks new TLS connections. Linux also supports HTTP Basic and proxy authentication over private Agent sockets.
+          Choose one authentication method per proxy. Existing static accounts remain supported. See the [operator guide](https://github.com/gsmlg-dev/secrethub/blob/b3e1780965e18fb42fac339c881d56b5e463f82f/docs/deployment/caddy-authentication.md) and bundled examples.
 
           ### Forward proxy privacy
 
           Both \`forward_proxy\` and \`proxy_server\` now default to \`hide_via true\` and \`hide_ip true\`. Bare \`hide_via\` and \`hide_ip\` are also accepted.
           Ordinary HTTP forwarding strips Via and common client IP headers. Only \`hide_ip false\` sends the peer IP in Forwarded and X-Forwarded-For.
           Set \`hide_via false\` independently to append Via in both directions. CONNECT payloads stay unchanged.
-          Check the plugin revision with \`caddy list-modules --skip-standard --packages --versions\`. The GSMLG module version ends in \`-342dbf0f9ac6\`.
+          Check the plugin revision with \`caddy list-modules --skip-standard --packages --versions\`. The GSMLG plugin version is \`v0.1.0-rc.2\`.
 
           **[中文配置指南](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/README.md) · [Download Caddyfiles and client JSON](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy-config.tar.gz)**
 
           The standalone handler defaults to HTTP/3 and HTTP/2, with destination ports 80 and 443.
-          Upgrade the [local relay](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/proxy-server) first.
+          Upgrade the [local relay](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/proxy-server) first.
           Ordinary HTTP over H2 or H3 requires \`Proxy-Target-Scheme: http\`. Standard HTTPS CONNECT is unchanged.
 
           Build [\`${GITHUB_SHA:0:12}\`](https://github.com/gsmlg-ci/caddy/commit/${GITHUB_SHA}) includes the GSMLG forward proxy, remote proxy server, local relay and PAC handlers.
 
-          This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn).
+          This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/vpn).
           A dedicated hostname can share port 443 with existing sites over native QUIC, HTTP/3 and HTTP/2.
           VPN stays inactive until configured.
 
@@ -254,16 +276,17 @@ jobs:
 
           | Plugin | Description |
           |--------|-------------|
+          | [SecretHub](https://github.com/gsmlg-dev/secrethub/tree/b3e1780965e18fb42fac339c881d56b5e463f82f/caddy-secrethub-pki) | Client PKI, Basic and proxy authentication |
           | [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) | Cloudflare DNS provider |
           | [caddy-dns/vultr](https://github.com/caddy-dns/vultr) | Vultr DNS provider |
-          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/dns/route53) | AWS Route53 DNS provider |
-          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/adminui) | Admin UI for Caddy |
-          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/handlerplugin) | Custom handler plugin |
-          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/storage/s3) | S3 storage backend |
-          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/ip-location) | MMDB client location lookup and matching |
-          | [caddy-plugins/forwardproxy](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/forwardproxy) | Authenticated forward proxy for HTTP/3 and HTTP/2 |
-          | [caddy-plugins/proxy-server](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/proxy-server) | Local proxy client, PAC routing and remote proxy server |
-          | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/342dbf0f9ac694adabf50ae8c1478777c11cf5ae/vpn) | VPN app, HTTP handler and shared QUIC listener |
+          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/dns/route53) | AWS Route53 DNS provider |
+          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/adminui) | Admin UI for Caddy |
+          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/handlerplugin) | Custom handler plugin |
+          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/storage/s3) | S3 storage backend |
+          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/ip-location) | MMDB client location lookup and matching |
+          | [caddy-plugins/forwardproxy](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/forwardproxy) | Authenticated forward proxy for HTTP/3 and HTTP/2 |
+          | [caddy-plugins/proxy-server](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/proxy-server) | Local proxy client, PAC routing and remote proxy server |
+          | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/vpn) | VPN app, HTTP handler and shared QUIC listener |
           | [caddyserver/cache-handler](https://github.com/caddyserver/cache-handler) | HTTP cache handler |
           | [caddyserver/replace-response](https://github.com/caddyserver/replace-response) | Response body replacer |
           | [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) | Rate limiting |
@@ -275,11 +298,9 @@ jobs:
           \`\`\`bash
           # Docker Hub
           docker pull gsmlg/caddy:v${VERSION}
-          docker pull gsmlg/caddy:latest
 
           # GitHub Container Registry
           docker pull ghcr.io/gsmlg-dev/caddy:v${VERSION}
-          docker pull ghcr.io/gsmlg-dev/caddy:latest
           \`\`\`
 
           ### Binary Downloads
@@ -299,7 +320,10 @@ jobs:
 
           tag="v$VERSION"
           assets=("${binaries[@]}" caddy-config.tar.gz SHA256SUMS)
-          if [[ -n "$REPLACE_FROM" ]]; then
+          if [[ "$VERSION" == *-gsmlg.* ]]; then
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Caddy $tag" --notes-file release-notes.md
+          elif [[ -n "$REPLACE_FROM" ]]; then
             current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
             if [[ "$current" == "$REPLACE_FROM" ]]; then
               gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
