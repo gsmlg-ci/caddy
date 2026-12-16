@@ -132,9 +132,19 @@ jobs:
       - name: Verify SecretHub Basic and delegated proxy authentication
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         run: python3 scripts/check-secrethub-auth.py ./caddy_linux_amd64
+      # Build the VPN test client with the plugin's Go 1.26 baseline. Go 1.27's
+      # HTTP/2 client rejects its extended CONNECT pseudo-header before sending it.
+      # The server under test is still the unmodified Go 1.27 release binary.
+      - name: Select the VPN client toolchain
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
       - name: Test proxy handlers, VPN port sharing and Caddy reload
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         env:
+          GOTOOLCHAIN: local
           GODEBUG: http2xconnect=1
         run: |
           set -o pipefail
