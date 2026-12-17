@@ -1,0 +1,15 @@
+{
+	servers {
+		protocols h1
+	}
+}
+
+http://:3128 {
+	bind 10.20.0.1 fd42:4::1
+	proxy_client {
+		trusted_clients 10.20.0.0/24 10.77.0.0/24 fd42:4::/64
+		upstream https://proxy.example.com:443
+		protocol h3 h2
+		basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}
+	}
+}

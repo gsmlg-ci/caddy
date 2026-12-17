@@ -243,13 +243,19 @@ jobs:
 
           > [!WARNING]
           > **Breaking change for \`forward_proxy\` users. Migrate your Caddyfile before upgrading.**
-          > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/forwardproxy).
+          > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/forwardproxy).
           > The same directive now requires a TLS hostname and either static \`basic_auth\` accounts or Linux \`secrethub_auth\` delegation.
           > Both HTTP and CONNECT dial allowed public destinations directly. Remove the server-side \`upstream\` and \`acl\` options and review any restrictions previously enforced by 3proxy.
 
+          ### Shared LAN and VPN relay
+
+          The [shared relay example](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/Caddyfile.proxy-shared) uses \`proxy_client\` with \`trusted_clients\`.
+          Access defaults to loopback. An explicit list replaces that default and checks the TCP peer before routing HTTP and CONNECT requests.
+          Include the loopback CIDRs if local applications also use the relay. Review [listener and firewall settings](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/README.md#trusted-clients) before enabling a shared listener.
+
           ### FreeBSD and OPNsense VPN clients
 
-          The FreeBSD amd64 binary now supports [native split tunnels](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0/vpn/CLIENTS.md#freebsd-and-opnsense).
+          The FreeBSD amd64 binary now supports [native split tunnels](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.2.0/vpn/CLIENTS.md#freebsd-and-opnsense).
           Use an unused interface name and subnet. The client installs the connected route and leaves the default route intact.
           Manage DNS and firewall policy on the host. For gateway-initiated ping, configure \`allow_ping_from\` and permit the peer's ICMP Echo Requests in PF.
           See the [configuration and checks](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/README.md#freebsd-tun).
@@ -264,17 +270,17 @@ jobs:
           Both \`forward_proxy\` and \`proxy_server\` now default to \`hide_via true\` and \`hide_ip true\`. Bare \`hide_via\` and \`hide_ip\` are also accepted.
           Ordinary HTTP forwarding strips Via and common client IP headers. Only \`hide_ip false\` sends the peer IP in Forwarded and X-Forwarded-For.
           Set \`hide_via false\` independently to append Via in both directions. CONNECT payloads stay unchanged.
-          Check the plugin revision with \`caddy list-modules --skip-standard --packages --versions\`. The GSMLG plugin version is \`v0.1.0\`.
+          Check the plugin revision with \`caddy list-modules --skip-standard --packages --versions\`. The GSMLG plugin version is \`v0.2.0\`.
 
           **[中文配置指南](https://github.com/gsmlg-ci/caddy/blob/v${VERSION}/examples/README.md) · [Download Caddyfiles and client JSON](https://github.com/gsmlg-ci/caddy/releases/download/v${VERSION}/caddy-config.tar.gz)**
 
           The standalone handler defaults to HTTP/3 and HTTP/2, with destination ports 80 and 443.
-          Upgrade the [local relay](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/proxy-server) first.
+          Upgrade the [local relay](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/proxy-server) first.
           Ordinary HTTP over H2 or H3 requires \`Proxy-Target-Scheme: http\`. Standard HTTPS CONNECT is unchanged.
 
           Build [\`${GITHUB_SHA:0:12}\`](https://github.com/gsmlg-ci/caddy/commit/${GITHUB_SHA}) includes the GSMLG forward proxy, remote proxy server, local relay and PAC handlers.
 
-          This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/vpn).
+          This [Caddy](https://caddyserver.com/) build includes [VPN server and client support](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/vpn).
           A dedicated hostname can share port 443 with existing sites over native QUIC, HTTP/3 and HTTP/2.
           VPN stays inactive until configured.
 
@@ -291,14 +297,14 @@ jobs:
           | [SecretHub](https://github.com/gsmlg-dev/secrethub/tree/b3e1780965e18fb42fac339c881d56b5e463f82f/caddy-secrethub-pki) | Client PKI, Basic and proxy authentication |
           | [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) | Cloudflare DNS provider |
           | [caddy-dns/vultr](https://github.com/caddy-dns/vultr) | Vultr DNS provider |
-          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/dns/route53) | AWS Route53 DNS provider |
-          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/adminui) | Admin UI for Caddy |
-          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/handlerplugin) | Custom handler plugin |
-          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/storage/s3) | S3 storage backend |
-          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/ip-location) | MMDB client location lookup and matching |
-          | [caddy-plugins/forwardproxy](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/forwardproxy) | Authenticated forward proxy for HTTP/3 and HTTP/2 |
-          | [caddy-plugins/proxy-server](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/proxy-server) | Local proxy client, PAC routing and remote proxy server |
-          | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/vpn) | VPN app, HTTP handler and shared QUIC listener |
+          | [caddy-plugins/dns/route53](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/dns/route53) | AWS Route53 DNS provider |
+          | [caddy-plugins/adminui](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/adminui) | Admin UI for Caddy |
+          | [caddy-plugins/handlerplugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/handlerplugin) | Custom handler plugin |
+          | [caddy-plugins/storage/s3](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/storage/s3) | S3 storage backend |
+          | [caddy-plugins/ip-location](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/ip-location) | MMDB client location lookup and matching |
+          | [caddy-plugins/forwardproxy](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/forwardproxy) | Authenticated forward proxy for HTTP/3 and HTTP/2 |
+          | [caddy-plugins/proxy-server](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/proxy-server) | Local proxy client, PAC routing and remote proxy server |
+          | [caddy-plugins/vpn](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/vpn) | VPN app, HTTP handler and shared QUIC listener |
           | [caddyserver/cache-handler](https://github.com/caddyserver/cache-handler) | HTTP cache handler |
           | [caddyserver/replace-response](https://github.com/caddyserver/replace-response) | Response body replacer |
           | [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) | Rate limiting |
