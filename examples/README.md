@@ -1,10 +1,10 @@
-# Caddy v2.11.9-gsmlg.1 配置指南
+# Caddy v2.11.9-gsmlg.2 配置指南
 
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
-本次使用独立标签 `v2.11.9-gsmlg.1`，基于 Caddy v2.11.9，保留原有稳定版和镜像的 `latest` 标签。请按下方步骤校验下载摘要和模块版本。
+本次使用独立标签 `v2.11.9-gsmlg.2`，基于 Caddy v2.11.9，保留原有稳定版和镜像的 `latest` 标签。请按下方步骤校验下载摘要和模块版本。
 
-[下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
+[下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
 ## 选一组配置
 
@@ -15,7 +15,7 @@
 | 公网 HTTP 和 HTTPS CONNECT 代理 | [Caddyfile.forward-proxy](Caddyfile.forward-proxy) 或 [Caddyfile.proxy-server](Caddyfile.proxy-server) | [Caddyfile.proxy-client](Caddyfile.proxy-client) 提供本地中继和 PAC，也可直接用支持 HTTPS 代理的客户端 |
 | 通过 SOCKS5、HTTP、DNS 访问内网 | [Caddyfile.vpn-server](Caddyfile.vpn-server) | [Caddyfile.vpn-client](Caddyfile.vpn-client) 加 [vpn-client.json](vpn-client.json) |
 | 两个 VPN 出口、故障切换和按来源分流 | 两个独立的 [VPN 服务端](Caddyfile.vpn-server) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-rules.json](vpn-client-rules.json) |
-| Linux 整机按路由访问内网 | [Caddyfile.vpn-tun](Caddyfile.vpn-tun) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-tun.json](vpn-client-tun.json) |
+| Linux、FreeBSD 或 OPNsense 按路由访问内网 | Linux [Caddyfile.vpn-tun](Caddyfile.vpn-tun) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-tun.json](vpn-client-tun.json) |
 | 已有 DHCPv4 服务、跨网段发现和会话通知 | [Caddyfile.vpn-dhcp](Caddyfile.vpn-dhcp) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-client-dhcp.json](vpn-client-dhcp.json) |
 
 每份 Caddyfile 都是独立入口。在网关和工作站分别运行选中的文件。不要在同一台机器同时启动多个占用 443 的模板。多个进程默认还会争用管理端口 `localhost:2019`。需要共存时，在第二个进程的全局选项块内加 `admin 127.0.0.1:2020`，之后给它的 `reload` 和 `stop` 命令加 `--address 127.0.0.1:2020`。管理端口只留在本机。
@@ -23,12 +23,12 @@
 <a id="prepare"></a>
 ## 下载与准备
 
-在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[本次构建下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9-gsmlg.1)。
+在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[本次构建下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9-gsmlg.2)。
 
 ```bash
 (
   set -e
-  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.1
+  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.2
   binary=caddy_linux_amd64
   for name in "$binary" caddy-config.tar.gz SHA256SUMS; do
     curl -fL --retry 3 "$base/$name" -o "$name"
@@ -44,7 +44,7 @@ cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.2`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.3`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -225,7 +225,7 @@ VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、
 | `default_outbound` | 必填。纯代理可指定出口、组、`REJECT` 或明确的 `DIRECT`。TUN 必须能从默认出口获得 VPN 地址 |
 | `socks_listen`、`http_listen`、`dns_listen` | 分别配置 SOCKS5、HTTP 和 DNS 本地监听。示例端口为 1080、8080、1053。DNS 同时绑定 UDP 和 TCP |
 | `dns_upstream`、`dns_outbound` | 启用 DNS 时指定上游地址和端口。显式 `dns_outbound` 优先于本地 DNS 规则。省略它即可按请求来源、查询名、协议和入口分流 |
-| `tun`、`egress_interface`、`direct_device` | 无 `tun` 为纯代理模式。`egress_interface` 可指定物理出口。TUN 的 `DIRECT` 需要额外的包出口和系统路由策略 |
+| `tun`、`egress_interface`、`direct_device` | 无 `tun` 为纯代理模式。Linux 可用 `egress_interface` 指定物理出口。TUN 的 `DIRECT` 需要额外的包出口和系统路由策略 |
 
 原生 QUIC 和 H3 都依赖 UDP 443，IP/UDP 数据使用 DATAGRAM。H2 使用 TCP 443 上的可靠 Capsule。TCP 代理走独立双向流。切换协议只适用于允许重试的建连失败，证书、认证和访问策略失败会终止本次请求。已发送 Open 且结果不明确的请求不会自动跨协议、跨节点或改成直连重放。
 
@@ -302,13 +302,41 @@ curl --noproxy '*' http://10.20.0.10/
 3. **mDNS** 必须双端启用。分别把 `interfaces` 改为本机的 TUN 名和支持组播的 LAN 网卡，示例为服务端 `vpn-laptop eth0`、客户端 `vpn0 eth0`。按需启用 IPv4 / IPv6，允许共享 UDP 5353 和绑定接口所需的权限。示例只反射双方共同允许的 `_ssh._tcp`、`_ipp._tcp`。省略 `services` 会扩大发现范围。只用 DHCP 时删除两端的 `mdns`。服务发现不会自动授权访问。
 4. **连接通知** 可取消服务器模板中的 `on_connect`、`on_disconnect` 注释，或在客户端对应出口配置同名 JSON 字段。路径必须指向受保护的绝对可执行文件。程序以服务身份直接运行，不传参数，不继承服务环境，输出会被丢弃。可读取 `VPN_EVENT`、`VPN_ROLE`、`VPN_SESSION_ID`、`VPN_INTERFACE`、`VPN_CLIENT_IP`、`VPN_PROTOCOL` 和断开时的 `VPN_DISCONNECT_REASON`。按会话 ID 幂等处理。事件代表已认证 IP 会话的建立和断开，接口可以一直存在。
 
+<a id="freebsd-tun"></a>
+## FreeBSD 与 OPNsense 客户端
+
+使用本版 `caddy_freebsd_amd64`，按 `SHA256SUMS` 校验后安装为 `../caddy`。Linux 网关沿用[静态地址配置](#tun)。客户端使用 [Caddyfile.vpn-client](Caddyfile.vpn-client) 和 [vpn-client-tun.json](vpn-client-tun.json)，替换域名并准备同一设备的 `VPN_TOKEN`。进程需要创建接口、打开 `/dev/tunN` 和配置路由的权限。
+
+- 选择未占用的接口名和网段。示例在 `vpn0` 上配置 `10.77.0.2/30`，自动生成直连路由。无需再下发 `10.77.0.0/30`。
+- 自动配置只支持分流。不要配置默认路由、`/1`、覆盖 VPN 端点的网段或 `egress_interface`。由系统管理 DNS，省略客户端和网关下发的接口 DNS。
+- 如需网关主动 ping，在 `outbounds.office` 内加入 `"allow_ping_from": "10.77.0.1"`，同时在 OPNsense 上允许从 `10.77.0.1` 到 `10.77.0.2` 的 ICMP Echo Request 进入 `vpn0`。Caddy 不修改 PF 规则。
+
+在解压后的 `examples/` 目录用 `/bin/sh` 启动。先记录默认路由，停止客户端后再核对。
+
+```sh
+route -n get default
+export GODEBUG=http2xconnect=1 VPN_CLIENT_CONFIG="$PWD/vpn-client-tun.json"
+../caddy validate --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+../caddy run --adapter caddyfile --config Caddyfile.vpn-client --envfile ../secrets/vpn.env
+```
+
+另开终端执行以下检查。前两条路由查询应指向 `vpn0`，默认路由应保持不变。允许双向 ping 后，在 Linux 网关执行 `ping -c 3 10.77.0.2`。客户端退出时会销毁自己创建的临时接口及其路由。
+
+```sh
+ifconfig vpn0
+route -n get 10.77.0.1
+route -n get 10.20.0.10
+route -n get default
+ping -c 3 10.77.0.1
+```
+
 <a id="docker"></a>
 ## 容器部署
 
-以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9-gsmlg.1`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
+以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9-gsmlg.2`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
 
 ```bash
-image=gsmlg/caddy:v2.11.9-gsmlg.1
+image=gsmlg/caddy:v2.11.9-gsmlg.2
 docker pull "$image"
 docker run --rm --env-file ../secrets/proxy.env --env-file ../secrets/vpn.env \
   -v "$PWD:/etc/caddy:ro" "$image" \
@@ -402,6 +430,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.2/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.2/vpn/spec/PROTOCOL.md)
-- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9-gsmlg.1/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.3/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.3/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/spec/PROTOCOL.md)
+- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9-gsmlg.2/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
