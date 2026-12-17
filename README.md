@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml/badge.svg)](https://github.com/gsmlg-ci/caddy/actions/workflows/build.yml)
 
-**[中文配置指南与示例](examples/README.md)** · [Download all example configurations](https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.2/caddy-config.tar.gz)
+**[中文配置指南与示例](examples/README.md)** · [Download all example configurations](https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9/caddy-config.tar.gz)
 
 Docker image published to:
 - `docker.io/gsmlg/caddy`
@@ -15,6 +15,7 @@ Docker image published to:
 > with the GSMLG handler. [Migrate your proxy configuration](#forward-proxy)
 > before upgrading. If you downloaded an earlier build with the same tag,
 > pull the image again or download the binaries and verify the new checksums.
+> Update any pinned file hashes or image digests.
 
 ```bash
 # From Docker Hub
@@ -26,9 +27,9 @@ docker pull ghcr.io/gsmlg-dev/caddy:latest
 
 ## SecretHub authentication
 
-Use the `v2.11.9-gsmlg.2` image or binary for this integration. The stable
-`v2.11.9` tag is unchanged. The [Linux example](examples/Caddyfile.secrethub)
-uses separate Agent sockets for HTTP Basic and proxy authentication.
+The `v2.11.9` image and binaries include SecretHub support. The
+[Linux example](examples/Caddyfile.secrethub) uses separate Agent sockets
+for HTTP Basic and proxy authentication.
 The proxy delegates only after TLS SNI and protocol selection. A denied
 request receives a challenge, and an unavailable Agent returns 503.
 Existing authenticated tunnels stay open until their normal end.
@@ -47,7 +48,7 @@ requires a TLS domain and either static `basic_auth` accounts or a single
 Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-The v2.11.9-gsmlg.2 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.1.0-rc.3`.
+The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.1.0`.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -65,7 +66,7 @@ See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](ex
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.3/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -77,14 +78,14 @@ and includes `iproute2`. Only Linux TUN mode needs `--device=/dev/net/tun`
 and `--cap-add=NET_ADMIN`. Manage interface DNS externally on Alpine, which
 does not include `resolvectl` or systemd-resolved.
 
-The [FreeBSD amd64 binary](https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.2/caddy_freebsd_amd64)
+The [FreeBSD amd64 binary](https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9/caddy_freebsd_amd64)
 supports native split tunnels on FreeBSD and OPNsense. Use the
 [static TUN client](examples/vpn-client-tun.json) with a Linux gateway.
 The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 

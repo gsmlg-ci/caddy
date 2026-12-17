@@ -1,8 +1,8 @@
-# Caddy v2.11.9-gsmlg.2 配置指南
+# Caddy v2.11.9 配置指南
 
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
-本次使用独立标签 `v2.11.9-gsmlg.2`，基于 Caddy v2.11.9，保留原有稳定版和镜像的 `latest` 标签。请按下方步骤校验下载摘要和模块版本。
+本次更新沿用正式版标签 `v2.11.9`，并同步更新镜像的 `latest` 标签。已安装同名版本的用户请重新下载二进制和校验文件，或重新拉取镜像并重建容器。使用固定哈希或镜像摘要时，请同步更新。
 
 [下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
@@ -23,12 +23,12 @@
 <a id="prepare"></a>
 ## 下载与准备
 
-在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[本次构建下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9-gsmlg.2)。
+在空目录中执行。以下命令使用 Linux amd64、GNU 工具和 Bash。ARM64 主机将 `binary` 改成 `caddy_linux_arm64`。其他平台的文件名见[本次构建下载页](https://github.com/gsmlg-ci/caddy/releases/tag/v2.11.9)。
 
 ```bash
 (
   set -e
-  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9-gsmlg.2
+  base=https://github.com/gsmlg-ci/caddy/releases/download/v2.11.9
   binary=caddy_linux_amd64
   for name in "$binary" caddy-config.tar.gz SHA256SUMS; do
     curl -fL --retry 3 "$base/$name" -o "$name"
@@ -44,7 +44,7 @@ cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0-rc.3`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.1.0`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -333,10 +333,10 @@ ping -c 3 10.77.0.1
 <a id="docker"></a>
 ## 容器部署
 
-以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9-gsmlg.2`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
+以下命令从 `examples/` 启动共享网关。只用 VPN 时将源文件改为 `Caddyfile.vpn-server` 并去掉代理凭据。镜像也可换成 `ghcr.io/gsmlg-dev/caddy:v2.11.9`。镜像已设置 Extended CONNECT 开关并安装 `iproute2`。
 
 ```bash
-image=gsmlg/caddy:v2.11.9-gsmlg.2
+image=gsmlg/caddy:v2.11.9
 docker pull "$image"
 docker run --rm --env-file ../secrets/proxy.env --env-file ../secrets/vpn.env \
   -v "$PWD:/etc/caddy:ro" "$image" \
@@ -430,6 +430,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.3/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0-rc.3/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0-rc.3/vpn/spec/PROTOCOL.md)
-- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9-gsmlg.2/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.1.0/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.1.0/vpn/spec/PROTOCOL.md)
+- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
