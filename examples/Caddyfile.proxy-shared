@@ -8,6 +8,9 @@ http://:3128 {
 	bind 10.20.0.1 fd42:4::1
 	proxy_client {
 		trusted_clients 10.20.0.0/24 10.77.0.0/24 fd42:4::/64
+		allowed_http_ports 80
+		allowed_connect_ports 443
+		denied_destination_cidrs 127.0.0.0/8 ::1/128
 		upstream https://proxy.example.com:443
 		protocol h3 h2
 		basic_auth {env.PROXY_USER} {env.PROXY_PASSWORD}

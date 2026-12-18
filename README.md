@@ -48,7 +48,7 @@ requires a TLS domain and either static `basic_auth` accounts or a single
 Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.2.0`.
+The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.3.0`.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -58,7 +58,10 @@ or `hide_ip` also enables that setting.
 The [workstation relay](examples/Caddyfile.proxy-client) still accepts only loopback peers.
 To share it with approved LAN or VPN clients, use the [gateway relay](examples/Caddyfile.proxy-shared)
 and set `trusted_clients` to the permitted source CIDRs. The list replaces the
-loopback default. See the [access rules](examples/README.md#trusted-clients)
+loopback default. The gateway example also limits HTTP to port 80 and CONNECT
+to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.3.0/proxy-server#destination-policy)
+are optional. For proxied hostnames the upstream resolves and checks the
+destination address. Review the [access rules](examples/README.md#trusted-clients)
 before changing the listener.
 
 When upgrading from `caddyserver/forwardproxy`, migrate the Caddyfile before
@@ -72,7 +75,7 @@ See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](ex
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.2.0/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.3.0/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -91,7 +94,7 @@ The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.2.0/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.3.0/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 
