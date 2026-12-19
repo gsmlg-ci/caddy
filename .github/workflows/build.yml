@@ -130,6 +130,16 @@ jobs:
           for id in tls.client_auth.verifier.secrethub_client_auth http.handlers.secrethub_client_auth http.handlers.secrethub_http_auth; do
             awk -v id="$id" '$1 == id && $3 == "github.com/gsmlg-dev/secrethub/caddy-secrethub-pki" { ok = 1 } END { exit !ok }' modules.txt
           done
+      - name: Check QUIC SNI matching across split ClientHellos
+        if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
+        env:
+          GOMAXPROCS: "1"
+        run: |
+          set -o pipefail
+          plugin=$(awk '$1 == "layer4.matchers.quic" { print $3 "@" $2 }' modules.txt)
+          source_dir=$(go mod download -json "$plugin" | jq -er .Dir)
+          go test -C "$source_dir" -mod=readonly -count=1 -v ./modules/l4quic | tee quic-test.log
+          grep -q '^--- PASS: Test_MatchQUIC_ClientHelloInTwoPackets ' quic-test.log
       - name: Verify SecretHub Basic and delegated proxy authentication
         if: matrix.platforms.os == 'linux' && matrix.platforms.arch == 'amd64'
         run: python3 scripts/check-secrethub-auth.py ./caddy_linux_amd64
@@ -246,6 +256,12 @@ jobs:
           > This distribution replaces \`caddyserver/forwardproxy\` with the [GSMLG implementation](https://github.com/gsmlg-dev/caddy-plugins/tree/17373179510408db21a1bc2878df0b47df298049/forwardproxy).
           > The same directive now requires a TLS hostname and either static \`basic_auth\` accounts or Linux \`secrethub_auth\` delegation.
           > Both HTTP and CONNECT dial allowed public destinations directly. Remove the server-side \`upstream\` and \`acl\` options and review any restrictions previously enforced by 3proxy.
+
+          ### HTTP/3 proxy routing
+
+          [caddy-l4#500](https://github.com/mholt/caddy-l4/pull/500) fixes QUIC SNI matching when
+          the TLS ClientHello spans multiple Initial packets. Existing proxy SNI routes now select
+          the forward proxy for these connections without a Caddyfile change.
 
           ### AutoProxy and YellowDogxy subscriptions
 
