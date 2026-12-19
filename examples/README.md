@@ -4,7 +4,7 @@
 
 本次更新沿用正式版标签 `v2.11.9`，并同步更新镜像的 `latest` 标签。已安装同名版本的用户请重新下载二进制和校验文件，或重新拉取镜像并重建容器。使用固定哈希或镜像摘要时，请同步更新。
 
-[下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
+[下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [正向代理与 PAC](#forward-proxy) · [规则订阅](#rule-lists) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
 ## 选一组配置
 
@@ -45,7 +45,7 @@ cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.3.0`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.3.1-0.20261219102049-173731795104`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -179,7 +179,7 @@ curl --noproxy '' --proxy-http2 --proxy https://proxy.example.com:443 --proxy-us
 - 显式名单会替换默认回环范围。需要本机访问时，将 `127.0.0.0/8` 和 `::1/128` 加入名单，并绑定所需的回环地址。单台设备用 `/32` 或 `/128`。名单不能为空，不能使用 `/0` 或带主机位的网段。
 - `basic_auth` 用于中继向上游认证，所有获准的客户端共享这份权限。默认全部走上游。启用 `pac_routing` 后，直连目标由网关访问，请核对出口策略。已选上游的请求在认证失败或上游不可用时不会改为直连。名单仅适用于 `proxy_client`，如需共享 PAC 文件应单独限制访问。
 
-共享示例还启用了三项可选的[目标访问规则](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.3.0/proxy-server#destination-policy)。已有配置省略这些选项时，行为保持不变。
+共享示例还启用了三项可选的[目标访问规则](https://github.com/gsmlg-dev/caddy-plugins/tree/17373179510408db21a1bc2878df0b47df298049/proxy-server#destination-policy)。已有配置省略这些选项时，行为保持不变。
 
 - `allowed_http_ports 80` 只允许 HTTP 访问 80 端口，`allowed_connect_ports 443` 只允许 CONNECT 到 443。可组合多个端口和闭区间，例如 `allowed_http_ports 80 8000-8100`。两种路由都在连接前检查端口。
 - `denied_destination_cidrs 127.0.0.0/8 ::1/128` 禁止访问回环地址。中继在分流前检查 IP 字面量，直连时还会检查 DNS 解析出的每个待连接地址。IPv4 映射地址按 IPv4 匹配。拒绝时返回 403。
@@ -201,13 +201,33 @@ curl --noproxy '' --proxy http://10.20.0.1:3128 https://example.org/
 
 使用示例规则时，在获准的客户端上通过代理访问 `http://127.0.0.1/` 和 `https://example.org:8443/` 都应收到 403。测试时保留 `--noproxy ''`，以免 curl 绕过中继。
 
-### 浏览器自动代理
+<a id="rule-lists"></a>
+### 浏览器自动代理与规则订阅
+
+[工作站示例](Caddyfile.proxy-client) 用同一个 `proxy_pac` 提供以下三种格式。升级程序后即可使用。若配置了路径匹配器，请允许需要的路径。
+
+| 客户端格式 | 订阅地址 | 内容 |
+| --- | --- | --- |
+| 浏览器 PAC | `http://127.0.0.1:1081/` | 由 JavaScript 选择代理或直连 |
+| AutoProxy 0.2.9 | `http://127.0.0.1:1081/auto-proxy` | 域名和顶级域规则，省略 IP 与 CIDR |
+| YellowDogxy Conditions | `http://127.0.0.1:1081/yellow-dogxy` | 域名后缀、IPv4、IPv6 和 CIDR 规则 |
+
+两个订阅路径末尾都不加斜杠。其他路径（包括 `/proxy.pac`）仍返回 PAC。两个规则列表都是 UTF-8 纯文本，无需 Base64 解码。请在订阅客户端另选 HTTP 代理 `127.0.0.1:3128`。如需从其他机器访问，请替换为客户端可达的地址，并单独限制订阅端口的访问范围，避免公开内部域名和网段。
+
+运行以下命令检查首行，应依次看到 `[AutoProxy 0.2.9]` 和 `[YellowDogxy Conditions]`。如果看到 JavaScript，请检查路径和插件版本。
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:1081/auto-proxy | sed -n '1p'
+curl --noproxy '*' -fsS http://127.0.0.1:1081/yellow-dogxy | sed -n '1p'
+```
 
 将浏览器的自动代理配置 URL 设置为 `http://127.0.0.1:1081/`。PAC 对匹配的站点返回 `PROXY 127.0.0.1:3128`，其余站点可能直连。需要全部请求走代理时，直接在应用中指定 `127.0.0.1:3128`，并保持中继的 `pac_routing` 关闭。
 
 规则优先级依次为 `noproxy` 直连、`domains` 代理、`gfwlist` 代理、默认直连。默认文件为工作目录下的 `noproxy.txt`、`domains.txt`、`gfwlist.txt`。前两个可选，每行可填域名后缀、顶级域、IP 或 CIDR。缺少默认 gfwlist 时使用内置列表。文件修改后会在使用时重新读取，浏览器可能另有 PAC 缓存。
 
-例如在 `domains.txt` 中写 `example.org`，在 `noproxy.txt` 中写 `intranet.example.org`。如需中继也执行分流，在 `proxy_client` 内加 `pac_routing`，并在 `proxy_client` 和 `proxy_pac` 中指定相同的 `domains /绝对路径/domains.txt`、`noproxy /绝对路径/noproxy.txt` 和可选的 `gfwlist` 路径。仅 IPv6 CIDR 的浏览器 PAC 有[已知限制](https://github.com/gsmlg-ci/proxy-server/issues/1)。
+例如在 `domains.txt` 中写 `example.org`，在 `noproxy.txt` 中写 `intranet.example.org`。AutoProxy 会先列出 `@@||intranet.example.org`，再列出 `||example.org`。YellowDogxy 对应 `!Suffix: intranet.example.org` 和 `Suffix: example.org`。自定义网段使用 `!Ip:` 表示直连例外、`Ip:` 表示代理。
+
+如需中继也执行分流，在 `proxy_client` 内加 `pac_routing`，并在 `proxy_client` 和 `proxy_pac` 中指定相同的 `domains /绝对路径/domains.txt`、`noproxy /绝对路径/noproxy.txt` 和可选的 `gfwlist` 路径。仅 IPv6 CIDR 的浏览器 PAC 有[已知限制](https://github.com/gsmlg-ci/proxy-server/issues/1)。
 
 <a id="shared"></a>
 ## 网站、代理与 VPN 共享 443
@@ -462,6 +482,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.3.0/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.3.0/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.3.0/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.3.0/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.3.0/vpn/spec/PROTOCOL.md)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/17373179510408db21a1bc2878df0b47df298049/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/17373179510408db21a1bc2878df0b47df298049/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/17373179510408db21a1bc2878df0b47df298049/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/17373179510408db21a1bc2878df0b47df298049/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/17373179510408db21a1bc2878df0b47df298049/vpn/spec/PROTOCOL.md)
 - 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
