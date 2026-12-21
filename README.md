@@ -48,7 +48,7 @@ requires a TLS domain and either static `basic_auth` accounts or a single
 Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.3.1-0.20261219190328-4ed80a2eca4a`.
+The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.4.0`.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -59,7 +59,7 @@ The [workstation relay](examples/Caddyfile.proxy-client) still accepts only loop
 To share it with approved LAN or VPN clients, use the [gateway relay](examples/Caddyfile.proxy-shared)
 and set `trusted_clients` to the permitted source CIDRs. The list replaces the
 loopback default. The gateway example also limits HTTP to port 80 and CONNECT
-to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/4ed80a2eca4a004b44995ff3fecdf14a07cf7d4a/proxy-server#destination-policy)
+to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.4.0/proxy-server#destination-policy)
 are optional. For proxied hostnames the upstream resolves and checks the
 destination address. Review the [access rules](examples/README.md#trusted-clients)
 before changing the listener.
@@ -85,7 +85,7 @@ private.
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/4ed80a2eca4a004b44995ff3fecdf14a07cf7d4a/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.4.0/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -110,15 +110,16 @@ The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/4ed80a2eca4a004b44995ff3fecdf14a07cf7d4a/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.4.0/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 
 The release binaries and Docker image use the same [plugin list](xcaddy.args).
-The builds and VPN tests select the `http2legacy` build tag on Go 1.27.
-This keeps the x/net HTTP/2 transport that supports the VPN client's
-extended CONNECT requests. The default Go 1.27 transport rejects the
-`:protocol` pseudo-header before sending the request.
+The default Go 1.27 build supports VPN CONNECT-IP and CONNECT-UDP without
+extra build tags. Include `h2` in the client's protocol list to allow
+reliable `h2-capsule` fallback when UDP is unavailable. The client verifies
+the gateway's Extended CONNECT setting before sending credentials. It
+does not replay an authenticated request if the reply is lost.
 
 The default Caddy version is v2.11.9. These builds fetch the GSMLG packages
 from the public `github.com/gsmlg-dev/caddy-plugins` module. New plugin
@@ -132,9 +133,9 @@ against that upstream version. This leaves stable tags and both
 `latest` images untouched. Use a new number for each distribution build.
 Leave `replace_from` empty for new releases. An explicitly authorized reissue
 requires the current lightweight tag's full SHA and a descendant commit.
-The workflow checks modules, proxy behavior, VPN port sharing, reload and
-[configuration examples](examples/) before packaging the Linux binaries in
-the images. GitHub releases include `SHA256SUMS` for all six binaries and
+The workflow checks modules, proxy behavior, VPN port sharing, H2 fallback,
+independent TUN recovery, reload and [configuration examples](examples/)
+before packaging the Linux binaries in the images. GitHub releases include `SHA256SUMS` for all six binaries and
 `caddy-config.tar.gz`.
 
 ```bash
@@ -148,7 +149,7 @@ directory with Go 1.27.3 or newer and xcaddy v0.4.7.
 
 ```bash
 go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
-export XCADDY_GO_BUILD_FLAGS='-tags=http2legacy -trimpath'
+export XCADDY_GO_BUILD_FLAGS='-trimpath'
 xargs xcaddy build v2.11.9 --output ./caddy \
   --replace "github.com/gsmlg-dev/caddy-plugins=${CADDY_PLUGINS_DIR:?set the plugin checkout path}" < xcaddy.args
 ./caddy list-modules --packages

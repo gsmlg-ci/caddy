@@ -4,7 +4,7 @@ FROM caddy:builder-alpine AS builder
 ARG CADDY_VERSION
 ARG CADDY_WITH
 ARG CGO_ENABLED=0
-ARG XCADDY_GO_BUILD_FLAGS="-tags=http2legacy -trimpath -ldflags '-w -s'"
+ARG XCADDY_GO_BUILD_FLAGS="-trimpath -ldflags '-w -s'"
 
 COPY xcaddy.args /tmp/xcaddy.args
 RUN if [ -n "$CADDY_WITH" ]; then printf '%s\n' "$CADDY_WITH" > /tmp/xcaddy.args; fi \
