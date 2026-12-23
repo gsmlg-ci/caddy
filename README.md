@@ -48,7 +48,7 @@ requires a TLS domain and either static `basic_auth` accounts or a single
 Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.4.0`.
+The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.5.0`.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -59,7 +59,7 @@ The [workstation relay](examples/Caddyfile.proxy-client) still accepts only loop
 To share it with approved LAN or VPN clients, use the [gateway relay](examples/Caddyfile.proxy-shared)
 and set `trusted_clients` to the permitted source CIDRs. The list replaces the
 loopback default. The gateway example also limits HTTP to port 80 and CONNECT
-to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.4.0/proxy-server#destination-policy)
+to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/proxy-server#destination-policy)
 are optional. For proxied hostnames the upstream resolves and checks the
 destination address. Review the [access rules](examples/README.md#trusted-clients)
 before changing the listener.
@@ -75,17 +75,20 @@ See the [standalone proxy](examples/Caddyfile.forward-proxy), [remote server](ex
 
 ### PAC and rule subscriptions
 
-The [workstation example](examples/Caddyfile.proxy-client) serves three formats
-with the existing `proxy_pac` directive. Browser PAC remains at
-`http://127.0.0.1:1081/`. Subscribe to `http://127.0.0.1:1081/auto-proxy` for
-AutoProxy domain rules or `http://127.0.0.1:1081/yellow-dogxy` for YellowDogxy
-domain and IP/CIDR rules. Both lists use plain UTF-8 text. Select the proxy
-in the subscribing client and keep the [rule endpoints](examples/README.md#rule-lists)
-private.
+The [workstation example](examples/Caddyfile.proxy-client) serves all three
+formats directly on the `proxy_client` port. Use `http://localhost:3128/pac`
+for browser PAC, `http://localhost:3128/auto-proxy` for AutoProxy domain rules
+or `http://localhost:3128/yellow-dogxy` for YellowDogxy domain and IP/CIDR
+rules. Select the proxy separately in clients using either text list.
+
+Downloads follow `trusted_clients` and work with or without `pac_routing`.
+The PAC advertises the local IP and port unless you set `pac_proxy`. Existing
+standalone `proxy_pac` listeners still work and need their own access controls.
+See the [subscription and migration guide](examples/README.md#rule-lists).
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.4.0/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -110,7 +113,7 @@ The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.4.0/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.5.0/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 
