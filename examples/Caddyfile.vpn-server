@@ -19,5 +19,5 @@
 
 vpn.example.com {
 	vpn office
-	respond "VPN gateway"
+	respond "Bad Request" 400
 }

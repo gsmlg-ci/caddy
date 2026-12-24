@@ -2,7 +2,7 @@
 
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
-本次更新沿用正式版标签 `v2.11.9`，并同步更新镜像的 `latest` 标签。已安装同名版本的用户请重新下载二进制和校验文件，或重新拉取镜像并重建容器。使用固定哈希或镜像摘要时，请同步更新。
+**本地 mTLS 构建与公开版都显示 `v2.11.9`。** 下方下载命令和镜像指向使用插件 `v0.5.0` 的公开版。验证节点证书时，请使用本地构建及其配套的 `SHA256SUMS`、`caddy-config.tar.gz`，按[双节点 mTLS 示例](#vpn-mtls)配置。该构建没有替换公开版或镜像。
 
 [下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [后台启动与重连](#vpn-recovery) · [正向代理与 PAC](#forward-proxy) · [规则订阅](#rule-lists) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | 在 Linux 上通过 SecretHub Agent 验证网站和正向代理凭据 | [Caddyfile.secrethub](Caddyfile.secrethub) | 分别使用 HTTP Basic 和 Proxy Basic |
 | 网站、正向代理、VPN 共用 443 | [Caddyfile.gateway](Caddyfile.gateway) | 按需使用下方两种本地代理 |
+| [本地 mTLS 构建](#vpn-mtls)的两个 VPN 节点与普通站点共用 443 | [vpn-mtls/Caddyfile](vpn-mtls/Caddyfile) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-mtls/client.json](vpn-mtls/client.json) |
 | 公网 HTTP 和 HTTPS CONNECT 代理 | [Caddyfile.forward-proxy](Caddyfile.forward-proxy) 或 [Caddyfile.proxy-server](Caddyfile.proxy-server) | [Caddyfile.proxy-client](Caddyfile.proxy-client) 提供本地中继和 PAC，也可直接用支持 HTTPS 代理的客户端 |
 | 向指定 LAN 或 VPN 网段共享 HTTP 代理 | 网关运行 [Caddyfile.proxy-shared](Caddyfile.proxy-shared) | 在应用中[指定网关地址和端口](#trusted-clients) |
 | 通过 SOCKS5、HTTP、DNS 访问内网 | [Caddyfile.vpn-server](Caddyfile.vpn-server) | [Caddyfile.vpn-client](Caddyfile.vpn-client) 加 [vpn-client.json](vpn-client.json) |
@@ -269,6 +270,33 @@ curl --noproxy '*' -fsS http://localhost:3128/yellow-dogxy | sed -n '1p'
 
 VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、UDP 包装器和站点处理器必须引用同一个服务名。共享端口时不要再为该服务单独写 UDP `listen`。先用 `curl --http2 https://www.example.com/` 检查站点，有 H3 支持时再用 `curl --http3-only https://www.example.com/`。接着运行前两节的代理、VPN 和 DNS 测试，普通网页成功只说明网站可访问。
 
+<a id="vpn-mtls"></a>
+## 用 mTLS 区分共享 443 的 VPN 节点
+
+**版本要求**　这组示例需要含 VPN mTLS 功能的本地构建。仅凭 `caddy version` 显示 `v2.11.9` 无法确认插件版本。公开的插件 `v0.5.0` 只支持 Token。源码验证时，在 Caddy 构建仓库根目录将 `CADDY_PLUGINS_DIR` 导出为插件仓库的绝对路径，再运行 `./scripts/check-vpn-mtls.sh ./caddy`。
+
+[网关示例](vpn-mtls/Caddyfile)为 `vpn.example.com` 单独启用客户端证书校验。`www.example.com` 沿用普通 HTTPS。为每个节点签发独立的客户端私钥和证书，证书必须带 `clientAuth` 扩展用途和唯一的 DNS SAN。
+
+| 节点 | 证书 DNS SAN | 可访问的目标 |
+| --- | --- | --- |
+| laptop | `laptop.nodes.example.com` | `10.20.0.0/16` 的 TCP 和 UDP 22、53、443 |
+| router | `router.nodes.example.com` | `10.30.0.0/16` 的 TCP 443 |
+
+1. 在网关安装专用的客户端 CA 公钥证书，默认路径为 `/etc/caddy/vpn/nodes-ca.pem`。也可设置 `VPN_CLIENT_CA_FILE`。Caddy 的 H2 站点用 `tls.client_auth`，VPN 引擎的 H3 和原生 QUIC 用 `client_ca_file`。两处都要配置。普通站点和代理不需要这套 CA。
+2. 为每个节点复制一份 [client.json](vpn-mtls/client.json)，把 `client_certificate_file` 和 `client_key_file` 改为该节点的证书链及私钥路径。即使拨号地址是 IP，`server_name` 仍填网关域名。私有网关证书可另配 `ca_file`。证书模式禁止同时设置 `token` 或 `token_env`。
+3. 在网关和对应客户端分别校验配置。H2 的 IP 与 UDP 隧道需要在网关进程启动前设置 `GODEBUG=http2xconnect=1`。
+
+```sh
+../caddy validate --adapter caddyfile --config vpn-mtls/Caddyfile
+VPN_CLIENT_CONFIG="$PWD/vpn-mtls/client.json" ../caddy validate --adapter caddyfile --config Caddyfile.vpn-client
+```
+
+未通过认证且已交给 VPN 处理器的 HTTP 请求（含 `GET /.well-known/vpn`）只收到普通 400。证书链错误可能在 TLS 握手时直接失败。原生 QUIC 拒绝连接或流，不返回 HTTP 状态。已认证节点访问被禁止的目标仍会收到策略拒绝。有效 Token 仍可连接独立的旧模式入口。新版 Token 入口也需要凭据才能读取发现信息。
+
+启用站点客户端认证后，Caddy 默认会在同一 HTTP 服务器上严格检查 SNI 和 Host，域名不符可能先返回 421。正向代理的目标域名通常与代理 SNI 不同。若还需共用正向代理，请单独核对监听地址和路由策略，保留代理的 SNI 选择与 Basic 认证，避免直接合并两个模板。
+
+迁移时先保留原 Token 入口，在另一监听地址或端口验证 mTLS 节点，逐台更换客户端，最后再切换 443 的包装器。一个命名服务只接受一种认证方式。撤销节点时在对应 `identity` 加上 `disabled` 并重载，服务的现有会话会断开并按新策略重新认证。同 SAN 续签不会撤销旧证书，私钥丢失时应停用该授权或换用新的 SAN。修改同一路径的 CA 文件后使用 `reload --force`。
+
 <a id="vpn-options"></a>
 ## VPN 参数和分流
 
@@ -277,14 +305,15 @@ VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、
 | 字段 | 用途与约束 |
 | --- | --- |
 | `server_names` | 用空格分隔的精确 TLS 域名，不支持通配符。默认由 Caddy 管理证书，独立 VPN TLS 也可配置 `certificate <cert.pem> <key.pem>`，HTTP 站点仍需正确的 TLS 配置 |
+| `auth_mode`、`client_ca_file` | 本地构建默认使用 `token`。选择 `mtls` 时必须配置专用客户端 CA，并在 VPN 站点配置相应的 `tls.client_auth` |
 | `mtu`、`max_connections`、`idle_timeout` | 默认内层 MTU 1280、QUIC 连接上限 256、空闲时间 2 分钟。Caddyfile 时长写作 `2m`，原生 JSON 时长为纳秒 |
-| `identity <名称>` | 每台设备配置独立身份和唯一 `token`。可重复身份块。每个身份的 `max_flows` 默认为 256 |
+| `identity <名称>` | 每台设备配置独立身份，Token 模式使用唯一 `token`，mTLS 模式使用唯一 `client_dns_name`。每个身份的 `max_flows` 默认为 256 |
 | `modes` | `tcp` 支持 SOCKS/HTTP 的 TCP 流和 DNS TCP，`udp` 支持 UDP 关联和 DNS UDP，`ip` 传递完整 IP 包并需要 TUN。按需组合 |
 | `allowed_cidrs`、`allowed_ports` | 必须明确列出允许的目标网段。省略端口限制表示允许这些网段中的所有端口。端口列表不能留空。IP 模式逐包检查源地址和目标授权 |
 | `addresses`、`routes`、`dns` | 身份的 `addresses` 授权客户端源地址，静态地址用 IPv4 /32 或 IPv6 /128。`routes` 和 `dns` 下发给客户端，不会扩大访问授权 |
 | `device` | 服务端 TUN 的 `name`、`addresses`、`routes`、`dns`、`mtu` 和开关 `configure`。这里的地址属于网关，不能填成客户端地址 |
 
-也可在全局 `vpn`、单个 `server` 或单个 `client` 块中用 `config /绝对路径/文件.json` 加载相应层级的对象。完整 Caddy JSON 的位置为 `apps.vpn.servers.<名称>` 和 `apps.vpn.clients.<名称>`。配置包中的四个客户端 JSON 都是单个客户端对象，不能直接作为整份 Caddy JSON 启动。
+也可在全局 `vpn`、单个 `server` 或单个 `client` 块中用 `config /绝对路径/文件.json` 加载相应层级的对象。完整 Caddy JSON 的位置为 `apps.vpn.servers.<名称>` 和 `apps.vpn.clients.<名称>`。配置包中的客户端 JSON 都是单个客户端对象，不能直接作为整份 Caddy JSON 启动。
 
 ### 客户端出口与传输选择
 
@@ -292,7 +321,8 @@ VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、
 | --- | --- |
 | `outbounds.<名称>.address` | 实际拨号目标，必须带端口，如 `vpn.example.com:443`。IPv6 字面地址要写成 `[地址]:443` |
 | `server_name`、`ca_file` | `server_name` 用于 SNI、证书校验和 HTTP authority，即使拨数字 IP 也需填写证书域名。私有 CA 可用 `ca_file` 加载 PEM 根证书 |
-| `token_env` 或 `token` | 每个出口只选一种凭据来源。建议使用环境变量。备用出口也要有正确的凭据 |
+| `token_env` 或 `token` | Token 模式每个出口只选一种凭据来源。建议使用环境变量。备用出口也要有正确的凭据 |
+| `client_certificate_file`、`client_key_file` | Go 客户端的 mTLS 出口必须成对设置，不能同时指定 Token。证书链依次放节点证书和中间 CA，私钥只允许服务账号读取 |
 | `protocols`、`dial_timeout_ms` | 默认依次尝试 `quic`、`h3`、`h2`，默认每种传输建立超时 3000 毫秒，范围 100–120000 毫秒。已知 UDP 不通可直接设置 `["h2"]` |
 | `default_outbound` | 必填。纯代理可指定出口、组、`REJECT` 或明确的 `DIRECT`。TUN 必须能从默认出口获得 VPN 地址 |
 | `socks_listen`、`http_listen`、`dns_listen` | 分别配置 SOCKS5、HTTP 和 DNS 本地监听。示例端口为 1080、8080、1053。DNS 同时绑定 UDP 和 TCP |
@@ -493,6 +523,7 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 | 代理 407 / 403 | 分别核对账号密码、目标是否为允许的公网地址和端口。内网访问改用 VPN 授权 |
 | 代理 502 | 检查中继到代理的 TLS、代理端 DNS 和到目标的 TCP 连通性。若已提交请求，先确认目标是否处理过 |
 | TLS 证书错误或 VPN 421 | 检查 DNS、证书链、`server_name`、SNI、站点 Host 和站点引用的服务名。检查是否启用了全局 SNI 强校验 |
+| VPN 400 / 403 | 400 先核对认证模式、SNI、节点 DNS SAN、客户端 CA 及授权是否停用。403 再查模式、目标网段、端口和并发流上限 |
 | VPN TCP 正常，但 H2 的 UDP/IP 不通 | 确认进程启动前已有 `GODEBUG=http2xconnect=1`，重启后单独用 `["h2"]` 测试。再检查 `modes`、网段和端口 |
 | 只能用 H2 | 确认 UDP 443、防火墙、前置转发、`packet_conn_wrappers` 和路径 MTU。H3 和原生 QUIC 都需要 UDP |
 | DNS 超时 | 检查 1053 的 UDP/TCP、上游地址及 53 端口的双协议授权。确认 `dns_outbound` 是否覆盖了来源规则 |

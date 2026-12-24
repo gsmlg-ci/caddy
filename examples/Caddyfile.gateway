@@ -30,7 +30,7 @@ https://, proxy.example.com, vpn.example.com, www.example.com {
 
 		@vpn host vpn.example.com
 		vpn @vpn office
-		respond @vpn "VPN gateway"
+		respond @vpn "Bad Request" 400
 
 		@web {
 			host www.example.com

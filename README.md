@@ -93,6 +93,13 @@ adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
 
+The [two-node mTLS example](examples/vpn-mtls/Caddyfile) and
+[Go client JSON](examples/vpn-mtls/client.json) require a build with VPN
+certificate authentication. The public v0.5.0 plugin pin predates this
+feature. Use the local checkout build below while testing it. See the
+[migration and CA guide](examples/README.md#vpn-mtls) for the two TLS
+termination points and the scope of the HTTP 400 response.
+
 Each embedded VPN client starts independently in the background. Caddy can
 serve websites and reload while a gateway is offline. Clients retry transient
 failures with backoff and reconnect an idle primary tunnel. Invalid local
@@ -158,3 +165,27 @@ xargs xcaddy build v2.11.9 --output ./caddy \
 ./caddy list-modules --packages
 ./scripts/check-configs.sh ./caddy
 ```
+
+With an mTLS-capable `CADDY_PLUGINS_DIR`, check the local replacement in
+`go version -m ./caddy`. The dependency line still shows the public pin.
+The following `=>` line identifies the source used for this build.
+Run the new examples and the matching standalone and embedded client
+tests with Go, OpenSSL and the race detector available:
+
+```bash
+./scripts/check-vpn-mtls.sh ./caddy
+```
+
+For a real Linux port 443 and TUN check, warm the Go build cache with the
+command above, then use an isolated user and network namespace:
+
+```bash
+unshare -Urn sh -ec '
+  ip link set lo up
+  export VPN_TEST_PORT_443=1 VPN_PRIVILEGED_TUN=1
+  exec ./scripts/check-vpn-mtls.sh ./caddy
+'
+```
+
+Local builds leave the public release, image tags and `xcaddy.args` pins
+unchanged.
