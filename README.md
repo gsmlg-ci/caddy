@@ -59,7 +59,7 @@ The [workstation relay](examples/Caddyfile.proxy-client) still accepts only loop
 To share it with approved LAN or VPN clients, use the [gateway relay](examples/Caddyfile.proxy-shared)
 and set `trusted_clients` to the permitted source CIDRs. The list replaces the
 loopback default. The gateway example also limits HTTP to port 80 and CONNECT
-to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/proxy-server#destination-policy)
+to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.6.0/proxy-server#destination-policy)
 are optional. For proxied hostnames the upstream resolves and checks the
 destination address. Review the [access rules](examples/README.md#trusted-clients)
 before changing the listener.
@@ -88,7 +88,7 @@ See the [subscription and migration guide](examples/README.md#rule-lists).
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.6.0/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
@@ -101,9 +101,10 @@ keep working on Token endpoints. Discovery now requires authentication in
 both modes. Unauthenticated requests reaching the VPN handler receive HTTP 400.
 See the [migration and CA guide](examples/README.md#vpn-mtls) before upgrading.
 
-The build on `main` pins [caddy-plugins 1cf927e81191](https://github.com/gsmlg-dev/caddy-plugins/commit/1cf927e81191634418594fa2ee14f0ee7f68d99c).
-Binaries that list `v0.5.0` only support Token. Check the plugin version even
-if both binaries report Caddy v2.11.9.
+This v2.11.9 build includes [caddy-plugins v0.6.0](https://github.com/gsmlg-dev/caddy-plugins/releases/tag/v0.6.0).
+Earlier v2.11.9 binaries with plugin v0.5.0 only support Token. Download the
+new checksums and binaries together or pull the image again, then check the
+plugin version with `caddy list-modules --skip-standard --packages --versions`.
 
 Each embedded VPN client starts independently in the background. Caddy can
 serve websites and reload while a gateway is offline. Clients retry transient
@@ -125,7 +126,7 @@ The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.6.0/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 
