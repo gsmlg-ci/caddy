@@ -48,7 +48,7 @@ requires a TLS domain and either static `basic_auth` accounts or a single
 Linux `secrethub_auth` delegate. It accepts
 HTTP/3 and HTTP/2 by default.
 
-The v2.11.9 distribution includes `github.com/gsmlg-dev/caddy-plugins@v0.5.0`.
+The [build manifest](xcaddy.args) pins all GSMLG modules to the same revision.
 Check the module version with `caddy list-modules --skip-standard --packages --versions`.
 Both `forward_proxy` and `proxy_server` default to `hide_via true` and
 `hide_ip true`. Ordinary HTTP forwarding removes Via and common client IP
@@ -59,7 +59,7 @@ The [workstation relay](examples/Caddyfile.proxy-client) still accepts only loop
 To share it with approved LAN or VPN clients, use the [gateway relay](examples/Caddyfile.proxy-shared)
 and set `trusted_clients` to the permitted source CIDRs. The list replaces the
 loopback default. The gateway example also limits HTTP to port 80 and CONNECT
-to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/proxy-server#destination-policy)
+to 443 and denies loopback destinations. These [destination controls](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/proxy-server#destination-policy)
 are optional. For proxied hostnames the upstream resolves and checks the
 destination address. Review the [access rules](examples/README.md#trusted-clients)
 before changing the listener.
@@ -88,17 +88,22 @@ See the [subscription and migration guide](examples/README.md#rule-lists).
 
 ## VPN
 
-The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/vpn)
+The [VPN plugin](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn)
 adds a server and a Go client. It registers `vpn`, `http.handlers.vpn` and
 `caddy.packetconns.vpn`. A dedicated VPN hostname can share TCP and UDP
 port 443 with ordinary sites. VPN stays inactive until configured.
 
 The [two-node mTLS example](examples/vpn-mtls/Caddyfile) and
-[Go client JSON](examples/vpn-mtls/client.json) require a build with VPN
-certificate authentication. The public v0.5.0 plugin pin predates this
-feature. Use the local checkout build below while testing it. See the
-[migration and CA guide](examples/README.md#vpn-mtls) for the two TLS
-termination points and the scope of the HTTP 400 response.
+[Go client JSON](examples/vpn-mtls/client.json) use separate node certificates
+and permissions on a single VPN hostname. The gateway selects the service by
+SNI and authorizes the verified client certificate. Existing Token clients
+keep working on Token endpoints. Discovery now requires authentication in
+both modes. Unauthenticated requests reaching the VPN handler receive HTTP 400.
+See the [migration and CA guide](examples/README.md#vpn-mtls) before upgrading.
+
+The build on `main` pins [caddy-plugins 1cf927e81191](https://github.com/gsmlg-dev/caddy-plugins/commit/1cf927e81191634418594fa2ee14f0ee7f68d99c).
+Binaries that list `v0.5.0` only support Token. Check the plugin version even
+if both binaries report Caddy v2.11.9.
 
 Each embedded VPN client starts independently in the background. Caddy can
 serve websites and reload while a gateway is offline. Clients retry transient
@@ -120,7 +125,7 @@ The client creates a transient `tun(4)` device and preserves the default
 route. Manage DNS and firewall rules on the host. To let the gateway
 initiate ping, set `allow_ping_from` to its tunnel IP and permit the same
 ICMP traffic in PF. See the [setup and checks](examples/README.md#freebsd-tun)
-and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.5.0/vpn/CLIENTS.md#freebsd-and-opnsense).
+and [client requirements](https://github.com/gsmlg-dev/caddy-plugins/blob/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn/CLIENTS.md#freebsd-and-opnsense).
 
 ## Build
 
@@ -143,7 +148,7 @@ against that upstream version. This leaves stable tags and both
 `latest` images untouched. Use a new number for each distribution build.
 Leave `replace_from` empty for new releases. An explicitly authorized reissue
 requires the current lightweight tag's full SHA and a descendant commit.
-The workflow checks modules, proxy behavior, VPN port sharing, H2 fallback,
+The workflow checks modules, proxy behavior, two-node VPN mTLS on port 443, H2 fallback,
 independent TUN recovery, reload and [configuration examples](examples/)
 before packaging the Linux binaries in the images. GitHub releases include `SHA256SUMS` for all six binaries and
 `caddy-config.tar.gz`.
@@ -153,28 +158,25 @@ docker build -t gsmlg/caddy .
 docker run --rm --entrypoint caddy gsmlg/caddy list-modules --packages
 ```
 
-For local development, set `CADDY_PLUGINS_DIR` to the absolute path of the
-`gsmlg-dev/caddy-plugins` checkout. Build and inspect the binary from this
-directory with Go 1.27.3 or newer and xcaddy v0.4.7.
+To build from the public module revision in `xcaddy.args`, run these commands
+with Go 1.27.3 or newer, jq, OpenSSL and a working race detector.
 
 ```bash
 go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
-export XCADDY_GO_BUILD_FLAGS='-trimpath'
-xargs xcaddy build v2.11.9 --output ./caddy \
-  --replace "github.com/gsmlg-dev/caddy-plugins=${CADDY_PLUGINS_DIR:?set the plugin checkout path}" < xcaddy.args
-./caddy list-modules --packages
+export XCADDY_GO_BUILD_FLAGS="-trimpath -ldflags '-w -s'"
+CGO_ENABLED=0 xargs xcaddy build v2.11.9 --output ./caddy < xcaddy.args
+./caddy list-modules --skip-standard --packages --versions
 ./scripts/check-configs.sh ./caddy
-```
-
-With an mTLS-capable `CADDY_PLUGINS_DIR`, check the local replacement in
-`go version -m ./caddy`. The dependency line still shows the public pin.
-The following `=>` line identifies the source used for this build.
-Run the new examples and the matching standalone and embedded client
-tests with Go, OpenSSL and the race detector available:
-
-```bash
+plugin=$(./caddy list-modules --skip-standard --packages --versions | awk '$1 == "vpn" {print $3 "@" $2}')
+CADDY_PLUGINS_DIR=$(go mod download -json "$plugin" | jq -er .Dir)
+export CADDY_PLUGINS_DIR
 ./scripts/check-vpn-mtls.sh ./caddy
 ```
+
+For changes in a local checkout, export `CADDY_PLUGINS_DIR` with its absolute
+path. Add `--replace "github.com/gsmlg-dev/caddy-plugins=$CADDY_PLUGINS_DIR"`
+to the xcaddy command, before `< xcaddy.args`. Check the replacement path
+after `=>` in `go version -m ./caddy` and run the same verification scripts.
 
 For a real Linux port 443 and TUN check, warm the Go build cache with the
 command above, then use an isolated user and network namespace:

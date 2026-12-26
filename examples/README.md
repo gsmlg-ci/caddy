@@ -2,7 +2,7 @@
 
 这个发行包在同一个 Caddy 中提供 GSMLG 正向代理、PAC、VPN 服务端和 Go 客户端。只启用 Caddyfile 里配置的功能。第一次部署内网访问时，建议先用 **VPN 本地代理** 验证连通性，再按需启用 TUN。
 
-**本地 mTLS 构建与公开版都显示 `v2.11.9`。** 下方下载命令和镜像指向使用插件 `v0.5.0` 的公开版。验证节点证书时，请使用本地构建及其配套的 `SHA256SUMS`、`caddy-config.tar.gz`，按[双节点 mTLS 示例](#vpn-mtls)配置。该构建没有替换公开版或镜像。
+**请先核对插件版本。** 旧版和新构建都显示 `v2.11.9`。当前 `main` 使用[支持 VPN mTLS 的插件提交](https://github.com/gsmlg-dev/caddy-plugins/commit/1cf927e81191634418594fa2ee14f0ee7f68d99c)。若下载的二进制显示插件 `v0.5.0`，只能使用 Token。需要证书认证时，请按[构建说明](https://github.com/gsmlg-ci/caddy#build)构建并使用配套的[双节点示例](#vpn-mtls)。
 
 [下载与准备](#prepare) · [VPN 本地代理](#vpn-proxy) · [后台启动与重连](#vpn-recovery) · [正向代理与 PAC](#forward-proxy) · [规则订阅](#rule-lists) · [共享 443](#shared) · [VPN 参数与规则](#vpn-options) · [Linux TUN](#tun) · [FreeBSD / OPNsense](#freebsd-tun) · [容器](#docker) · [systemd](#systemd) · [故障排查](#troubleshooting)
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 在 Linux 上通过 SecretHub Agent 验证网站和正向代理凭据 | [Caddyfile.secrethub](Caddyfile.secrethub) | 分别使用 HTTP Basic 和 Proxy Basic |
 | 网站、正向代理、VPN 共用 443 | [Caddyfile.gateway](Caddyfile.gateway) | 按需使用下方两种本地代理 |
-| [本地 mTLS 构建](#vpn-mtls)的两个 VPN 节点与普通站点共用 443 | [vpn-mtls/Caddyfile](vpn-mtls/Caddyfile) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-mtls/client.json](vpn-mtls/client.json) |
+| [两个使用 mTLS 的 VPN 节点](#vpn-mtls)与普通站点共用 443 | [vpn-mtls/Caddyfile](vpn-mtls/Caddyfile) | [客户端入口](Caddyfile.vpn-client) 加 [vpn-mtls/client.json](vpn-mtls/client.json) |
 | 公网 HTTP 和 HTTPS CONNECT 代理 | [Caddyfile.forward-proxy](Caddyfile.forward-proxy) 或 [Caddyfile.proxy-server](Caddyfile.proxy-server) | [Caddyfile.proxy-client](Caddyfile.proxy-client) 提供本地中继和 PAC，也可直接用支持 HTTPS 代理的客户端 |
 | 向指定 LAN 或 VPN 网段共享 HTTP 代理 | 网关运行 [Caddyfile.proxy-shared](Caddyfile.proxy-shared) | 在应用中[指定网关地址和端口](#trusted-clients) |
 | 通过 SOCKS5、HTTP、DNS 访问内网 | [Caddyfile.vpn-server](Caddyfile.vpn-server) | [Caddyfile.vpn-client](Caddyfile.vpn-client) 加 [vpn-client.json](vpn-client.json) |
@@ -46,7 +46,7 @@ cd examples
 export GODEBUG=http2xconnect=1
 ```
 
-确认二进制和配置包各有一行 `OK`。本次 GSMLG 模块版本为 `v0.5.0`。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
+确认二进制和配置包各有一行 `OK`。确认模块版本与所用构建的 `xcaddy.args` 一致。模块列表应包含 `http.handlers.forward_proxy`、`http.handlers.proxy_server`、`http.handlers.proxy_client`、`http.handlers.proxy_pac`、`vpn`、`http.handlers.vpn` 和 `caddy.packetconns.vpn`。下文的 `../caddy` 均从解压后的 `examples/` 执行。使用容器可直接跳到[容器部署](#docker)，仍需下载、校验和修改配置包。
 
 ### 准备域名、端口和内网地址
 
@@ -198,7 +198,7 @@ curl --noproxy '' --proxy-http2 --proxy https://proxy.example.com:443 --proxy-us
 - 显式名单会替换默认回环范围。需要本机访问时，将 `127.0.0.0/8` 和 `::1/128` 加入名单，并绑定所需的回环地址。单台设备用 `/32` 或 `/128`。名单不能为空，不能使用 `/0` 或带主机位的网段。
 - `basic_auth` 用于中继向上游认证，所有获准的客户端共享这份权限。默认全部走上游。启用 `pac_routing` 后，直连目标由网关访问，请核对出口策略。已选上游的请求在认证失败或上游不可用时不会改为直连。获准的客户端也能从代理端口下载三种规则文件，请注意其中的内部域名和网段。
 
-共享示例还启用了三项可选的[目标访问规则](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/proxy-server#destination-policy)。已有配置省略这些选项时，行为保持不变。
+共享示例还启用了三项可选的[目标访问规则](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/proxy-server#destination-policy)。已有配置省略这些选项时，行为保持不变。
 
 - `allowed_http_ports 80` 只允许 HTTP 访问 80 端口，`allowed_connect_ports 443` 只允许 CONNECT 到 443。可组合多个端口和闭区间，例如 `allowed_http_ports 80 8000-8100`。两种路由都在连接前检查端口。
 - `denied_destination_cidrs 127.0.0.0/8 ::1/128` 禁止访问回环地址。中继在分流前检查 IP 字面量，直连时还会检查 DNS 解析出的每个待连接地址。IPv4 映射地址按 IPv4 匹配。拒绝时返回 403。
@@ -273,7 +273,7 @@ VPN 域名专用于隧道，普通网页另用域名。全局 `server office`、
 <a id="vpn-mtls"></a>
 ## 用 mTLS 区分共享 443 的 VPN 节点
 
-**版本要求**　这组示例需要含 VPN mTLS 功能的本地构建。仅凭 `caddy version` 显示 `v2.11.9` 无法确认插件版本。公开的插件 `v0.5.0` 只支持 Token。源码验证时，在 Caddy 构建仓库根目录将 `CADDY_PLUGINS_DIR` 导出为插件仓库的绝对路径，再运行 `./scripts/check-vpn-mtls.sh ./caddy`。
+**版本要求**　用 `caddy list-modules --skip-standard --packages --versions` 查看 `vpn` 模块。当前源码构建使用 `v0.5.1-0.20261224172002-1cf927e81191`。可按[构建说明](https://github.com/gsmlg-ci/caddy#build)运行 `./scripts/check-vpn-mtls.sh ./caddy`，使用配套插件源码验证两个 Go 客户端和网关的真实握手。
 
 [网关示例](vpn-mtls/Caddyfile)为 `vpn.example.com` 单独启用客户端证书校验。`www.example.com` 沿用普通 HTTPS。为每个节点签发独立的客户端私钥和证书，证书必须带 `clientAuth` 扩展用途和唯一的 DNS SAN。
 
@@ -305,7 +305,7 @@ VPN_CLIENT_CONFIG="$PWD/vpn-mtls/client.json" ../caddy validate --adapter caddyf
 | 字段 | 用途与约束 |
 | --- | --- |
 | `server_names` | 用空格分隔的精确 TLS 域名，不支持通配符。默认由 Caddy 管理证书，独立 VPN TLS 也可配置 `certificate <cert.pem> <key.pem>`，HTTP 站点仍需正确的 TLS 配置 |
-| `auth_mode`、`client_ca_file` | 本地构建默认使用 `token`。选择 `mtls` 时必须配置专用客户端 CA，并在 VPN 站点配置相应的 `tls.client_auth` |
+| `auth_mode`、`client_ca_file` | 默认使用 `token`。选择 `mtls` 时必须配置专用客户端 CA，并在 VPN 站点配置相应的 `tls.client_auth` |
 | `mtu`、`max_connections`、`idle_timeout` | 默认内层 MTU 1280、QUIC 连接上限 256、空闲时间 2 分钟。Caddyfile 时长写作 `2m`，原生 JSON 时长为纳秒 |
 | `identity <名称>` | 每台设备配置独立身份，Token 模式使用唯一 `token`，mTLS 模式使用唯一 `client_dns_name`。每个身份的 `max_flows` 默认为 256 |
 | `modes` | `tcp` 支持 SOCKS/HTTP 的 TCP 流和 DNS TCP，`udp` 支持 UDP 关联和 DNS UDP，`ip` 传递完整 IP 包并需要 TUN。按需组合 |
@@ -533,6 +533,6 @@ sudo journalctl -u caddy-gateway -n 50 --no-pager
 
 ## 版本对应的参考资料
 
-- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/v0.5.0/proxy-server)
-- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.5.0/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.5.0/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/v0.5.0/vpn/spec/PROTOCOL.md)
-- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[本版插件清单](https://github.com/gsmlg-ci/caddy/blob/v2.11.9/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
+- [正向代理参数及 CONNECT 行为](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/forwardproxy) · [中继、远端和 PAC](https://github.com/gsmlg-dev/caddy-plugins/tree/1cf927e81191634418594fa2ee14f0ee7f68d99c/proxy-server)
+- [VPN 服务端与会话扩展](https://github.com/gsmlg-dev/caddy-plugins/blob/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn/README.md) · [客户端配置与独立 Go / Rust CLI](https://github.com/gsmlg-dev/caddy-plugins/blob/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn/CLIENTS.md) · [协议规范](https://github.com/gsmlg-dev/caddy-plugins/blob/1cf927e81191634418594fa2ee14f0ee7f68d99c/vpn/spec/PROTOCOL.md)
+- 发行包内嵌 Go 客户端，独立 CLI 需另行构建。[源码构建清单](https://github.com/gsmlg-ci/caddy/blob/main/xcaddy.args) · [Caddyfile 官方文档](https://caddyserver.com/docs/caddyfile)
